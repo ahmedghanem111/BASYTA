@@ -2,7 +2,7 @@ import { translate } from '@basyta/localization';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCaptainStore } from '../store/useAppStore';
-import { captainTheme } from '../theme/theme';
+import { captainFont, captainTheme } from '../theme/theme';
 
 interface State {
   hasError: boolean;
@@ -48,6 +48,7 @@ const styles = StyleSheet.create({
     fontSize: captainTheme.typography.sizes.subtitle,
     textAlign: 'center',
     marginBottom: customerSpacingFallback(),
+    ...captainFont('semiBold'),
   },
   button: {
     minHeight: captainTheme.spacing.minTouchTarget,
@@ -58,7 +59,7 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: captainTheme.colors.navy,
-    fontWeight: '700',
+    ...captainFont('bold'),
   },
 });
 

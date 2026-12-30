@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { LoadingView } from '../components/LoadingView';
 import { captainApiFetch } from '../lib/apiClient';
 import { useCaptainStore } from '../store/useAppStore';
-import { captainTheme } from '../theme/theme';
+import { captainFont, captainTheme } from '../theme/theme';
 
 type SectionTab = 'wallet' | 'history' | 'payments' | 'settlements';
 type PaymentMethod = 'CASH_HANDOVER' | 'BANK_TRANSFER' | 'E_WALLET_TRANSFER';
@@ -276,24 +276,24 @@ const WalletRow: React.FC<{ label: string; value: string }> = ({ label, value })
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: captainTheme.colors.background, padding: captainTheme.spacing.lg },
-  header: { fontSize: captainTheme.typography.sizes.heading, fontWeight: '700', color: captainTheme.colors.navy, marginBottom: captainTheme.spacing.md },
+  header: { fontSize: captainTheme.typography.sizes.heading, ...captainFont('bold'), color: captainTheme.colors.navy, marginBottom: captainTheme.spacing.md },
   restrictionCard: { backgroundColor: captainTheme.colors.coral, borderRadius: captainTheme.radii.md, padding: captainTheme.spacing.md, marginBottom: captainTheme.spacing.md },
-  restrictionTitle: { color: captainTheme.colors.surface, fontWeight: '700', marginBottom: 4 },
-  restrictionBody: { color: captainTheme.colors.surface, fontSize: 12, marginBottom: 4 },
+  restrictionTitle: { color: captainTheme.colors.surface, ...captainFont('bold'), marginBottom: 4 },
+  restrictionBody: { color: captainTheme.colors.surface, fontSize: 12, ...captainFont('regular'), marginBottom: 4 },
   payNowButton: { marginTop: 8, backgroundColor: captainTheme.colors.surface, padding: 8, borderRadius: 6, alignItems: 'center' },
-  payNowText: { color: captainTheme.colors.navy, fontWeight: '700' },
+  payNowText: { color: captainTheme.colors.navy, ...captainFont('bold') },
   tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: captainTheme.spacing.md },
   tabBtn: { backgroundColor: captainTheme.colors.surface, paddingHorizontal: 10, paddingVertical: 8, borderRadius: captainTheme.radii.sm },
   tabBtnActive: { backgroundColor: captainTheme.colors.turquoise },
-  tabText: { color: captainTheme.colors.navy, fontWeight: '600', fontSize: 12 },
+  tabText: { color: captainTheme.colors.navy, ...captainFont('semiBold'), fontSize: 12 },
   card: { backgroundColor: captainTheme.colors.surface, borderRadius: captainTheme.radii.lg, padding: captainTheme.spacing.md, marginBottom: captainTheme.spacing.lg },
   walletRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: captainTheme.colors.background },
   listRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: captainTheme.colors.background },
-  rowTitle: { color: captainTheme.colors.navy, fontWeight: '700', fontSize: 13 },
-  sectionTitle: { color: captainTheme.colors.navy, fontWeight: '700', marginTop: 12, marginBottom: 8 },
-  muted: { color: captainTheme.colors.textSecondary, fontSize: 12 },
-  input: { borderWidth: 1, borderColor: captainTheme.colors.textSecondary, borderRadius: 8, padding: 10, marginBottom: 8, color: captainTheme.colors.textPrimary },
+  rowTitle: { color: captainTheme.colors.navy, ...captainFont('bold'), fontSize: 13 },
+  sectionTitle: { color: captainTheme.colors.navy, ...captainFont('bold'), marginTop: 12, marginBottom: 8 },
+  muted: { color: captainTheme.colors.textSecondary, fontSize: 12, ...captainFont('regular') },
+  input: { borderWidth: 1, borderColor: captainTheme.colors.textSecondary, borderRadius: 8, padding: 10, marginBottom: 8, color: captainTheme.colors.textPrimary, ...captainFont('regular') },
   primaryButton: { minHeight: captainTheme.spacing.minTouchTarget, backgroundColor: captainTheme.colors.turquoise, borderRadius: captainTheme.radii.md, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  primaryButtonText: { color: captainTheme.colors.navy, fontWeight: '700' },
-  statusText: { color: captainTheme.colors.green, fontWeight: '600', marginBottom: 8 },
+  primaryButtonText: { color: captainTheme.colors.navy, ...captainFont('bold') },
+  statusText: { color: captainTheme.colors.green, ...captainFont('semiBold'), marginBottom: 8 },
 });

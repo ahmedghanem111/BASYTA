@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
-import { captainTheme } from '../../theme/theme';
+import { captainFont, captainTheme } from '../../theme/theme';
 
 interface ButtonProps {
   label: string;
@@ -9,6 +9,10 @@ interface ButtonProps {
   loading?: boolean;
   tone?: 'turquoise' | 'green' | 'danger';
   testID?: string;
+}
+
+interface SecondaryButtonProps extends Omit<ButtonProps, 'tone'> {
+  selected?: boolean;
 }
 
 export const PrimaryButton: React.FC<ButtonProps> = ({
@@ -49,11 +53,12 @@ export const PrimaryButton: React.FC<ButtonProps> = ({
   );
 };
 
-export const SecondaryButton: React.FC<Omit<ButtonProps, 'tone'>> = ({
+export const SecondaryButton: React.FC<SecondaryButtonProps> = ({
   label,
   onPress,
   disabled = false,
   loading = false,
+  selected,
   testID,
 }) => {
   const isDisabled = disabled || loading;
@@ -61,18 +66,25 @@ export const SecondaryButton: React.FC<Omit<ButtonProps, 'tone'>> = ({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      accessibilityState={{
+        disabled: isDisabled,
+        busy: loading,
+        ...(selected !== undefined ? { selected } : {}),
+      }}
       disabled={isDisabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.secondary,
+        selected ? styles.secondarySelected : null,
         { opacity: isDisabled ? 0.55 : pressed ? 0.8 : 1 },
       ]}
     >
       {loading ? (
         <ActivityIndicator color={captainTheme.colors.navy} />
       ) : (
-        <Text style={styles.secondaryText}>{label}</Text>
+        <Text style={[styles.secondaryText, selected ? styles.secondaryTextSelected : null]}>
+          {label}
+        </Text>
       )}
     </Pressable>
   );
@@ -89,8 +101,7 @@ const styles = StyleSheet.create({
   },
   primaryText: {
     fontSize: 15,
-    fontWeight: '800',
-    fontFamily: 'Cairo',
+    ...captainFont('extraBold'),
   },
   secondary: {
     minHeight: 48,
@@ -103,10 +114,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  secondarySelected: {
+    borderWidth: 2,
+    borderColor: captainTheme.colors.turquoise,
+    backgroundColor: '#E3F7F6',
+  },
   secondaryText: {
     color: captainTheme.colors.navy,
     fontSize: 15,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
+  },
+  secondaryTextSelected: {
+    color: captainTheme.colors.navy,
+    ...captainFont('extraBold'),
   },
 });

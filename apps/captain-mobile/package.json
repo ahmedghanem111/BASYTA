@@ -6,7 +6,9 @@
   "scripts": {
     "start": "react-native start --port 8082",
     "android": "react-native run-android --port 8082",
-    "bundle:android": "node scripts/bundle-android.cjs",
+    "bundle:android": "node scripts/bundle-android.cjs --mode=release",
+    "bundle:android:debug": "node scripts/bundle-android.cjs --mode=debug",
+    "bundle:android:release": "node scripts/bundle-android.cjs --mode=release",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run",

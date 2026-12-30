@@ -9,18 +9,36 @@ interface ScreenContainerProps {
   children: React.ReactNode;
   scrollable?: boolean;
   header?: React.ReactNode;
+  scrollViewRef?: React.RefObject<ScrollView>;
+}
+
+export function resolveScreenStatusBarConfig(hasHeader: boolean): {
+  backgroundColor: string;
+  barStyle: 'light-content' | 'dark-content';
+} {
+  return hasHeader
+    ? {
+        backgroundColor: captainTheme.colors.navy,
+        barStyle: 'light-content',
+      }
+    : {
+        backgroundColor: captainTheme.colors.background,
+        barStyle: 'dark-content',
+      };
 }
 
 export const ScreenContainer: React.FC<ScreenContainerProps> = ({
   children,
   scrollable = true,
   header,
+  scrollViewRef,
 }) => {
   const locale = useCaptainStore((s) => s.locale);
   const direction = getDirection(locale);
 
   const content = scrollable ? (
     <ScrollView
+      ref={scrollViewRef}
       contentContainerStyle={styles.scrollContent}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
@@ -31,25 +49,38 @@ export const ScreenContainer: React.FC<ScreenContainerProps> = ({
     <View style={styles.body}>{children}</View>
   );
 
+  const statusBarConfig = resolveScreenStatusBarConfig(Boolean(header));
+
   return (
-    <SafeAreaView style={[styles.safe, { direction }]} edges={['top', 'left', 'right']}>
+    <View style={[styles.root, { direction }]}>
       <StatusBar
-        barStyle="dark-content"
-        backgroundColor={captainTheme.colors.background}
+        barStyle={statusBarConfig.barStyle}
+        backgroundColor={statusBarConfig.backgroundColor}
       />
-      {header}
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <SafeAreaView
+        style={{ backgroundColor: statusBarConfig.backgroundColor }}
+        edges={['top', 'left', 'right']}
       >
-        {content}
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+        {header}
+      </SafeAreaView>
+      <SafeAreaView style={styles.contentSafe} edges={['left', 'right']}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          {content}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  safe: {
+  root: {
+    flex: 1,
+    backgroundColor: captainTheme.colors.background,
+  },
+  contentSafe: {
     flex: 1,
     backgroundColor: captainTheme.colors.background,
   },

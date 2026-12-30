@@ -2,9 +2,11 @@ import { getCaptainApiBaseUrl } from '../config/env';
 import { CaptainProfileDto, useCaptainStore } from '../store/useAppStore';
 
 export const DEFAULT_API_TIMEOUT_MS = 5_000;
+export const AUTH_REQUEST_TIMEOUT_MS = 8_000;
 
 export interface CaptainApiRequestInit extends RequestInit {
   timeoutMs?: number;
+  skipAuthRefresh?: boolean;
 }
 
 export interface CaptainApiError extends Error {
@@ -44,17 +46,41 @@ export interface CaptainApplicationContextDto {
   application: CaptainApplicationDto | null;
 }
 
+interface RotatedTokenRecord {
+  nextToken: string;
+  captainId: string;
+  epochAfterRotation: number;
+}
+
 let inFlightRefresh: Promise<string | null> | null = null;
+const rotatedAccessTokens = new Map<string, RotatedTokenRecord>();
+const MAX_ROTATED_TOKEN_RECORDS = 20;
 
 export function resetCaptainAuthClientForTests(): void {
   inFlightRefresh = null;
+  rotatedAccessTokens.clear();
 }
 
-export async function captainApiFetch<T>(path: string, init?: CaptainApiRequestInit): Promise<T> {
-  const token = useCaptainStore.getState().accessToken;
-  const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
-  const callerSignal = init?.signal;
+function recordRotatedToken(previousToken: string | null, record: RotatedTokenRecord): void {
+  if (!previousToken || previousToken === record.nextToken) return;
+  rotatedAccessTokens.set(previousToken, record);
+  if (rotatedAccessTokens.size > MAX_ROTATED_TOKEN_RECORDS) {
+    const oldest = rotatedAccessTokens.keys().next().value;
+    if (oldest) rotatedAccessTokens.delete(oldest);
+  }
+}
 
+function isAuthEndpointPath(path: string): boolean {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return normalized === '/auth' || normalized.startsWith('/auth/');
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  callerSignal?: AbortSignal | null,
+): Promise<Response> {
   if (callerSignal?.aborted) {
     throw new Error('CAPTAIN_API_ABORTED');
   }
@@ -78,19 +104,10 @@ export async function captainApiFetch<T>(path: string, init?: CaptainApiRequestI
     }, timeoutMs);
   }
 
-  let response: Response;
   try {
-    const { timeoutMs: _ignored, ...fetchInit } = init ?? {};
-    response = await fetch(`${getCaptainApiBaseUrl()}${path}`, {
-      ...fetchInit,
+    return await fetch(url, {
+      ...init,
       ...(controller ? { signal: controller.signal } : {}),
-      headers: {
-        ...(typeof FormData !== 'undefined' && init?.body instanceof FormData
-          ? {}
-          : { 'Content-Type': 'application/json' }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(init?.headers ?? {}),
-      },
     });
   } catch (err) {
     if (timedOut) {
@@ -106,6 +123,80 @@ export async function captainApiFetch<T>(path: string, init?: CaptainApiRequestI
     }
     if (callerSignal && onCallerAbort) {
       callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}
+
+async function executeCaptainApiFetch<T>(
+  path: string,
+  init: CaptainApiRequestInit | undefined,
+  hasRetried: boolean,
+): Promise<T> {
+  const startState = useCaptainStore.getState();
+  const token = startState.accessToken;
+  const requestEpoch = startState.sessionEpoch;
+  const requestCaptainId = startState.captainId;
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
+  const callerSignal = init?.signal;
+  const {
+    timeoutMs: _ignoredTimeout,
+    skipAuthRefresh,
+    ...fetchInit
+  } = init ?? {};
+
+  const response = await fetchWithTimeout(
+    `${getCaptainApiBaseUrl()}${path}`,
+    {
+      ...fetchInit,
+      headers: {
+        ...(typeof FormData !== 'undefined' && init?.body instanceof FormData
+          ? {}
+          : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers ?? {}),
+      },
+    },
+    timeoutMs,
+    callerSignal,
+  );
+
+  if (
+    response.status === 401 &&
+    !hasRetried &&
+    !skipAuthRefresh &&
+    !isAuthEndpointPath(path)
+  ) {
+    const storeState = useCaptainStore.getState();
+
+    // A-02: Staggered 401 where another request already rotated this session's token -> retry once directly without refreshing again
+    const rotation = token ? rotatedAccessTokens.get(token) : undefined;
+    if (
+      rotation &&
+      storeState.accessToken &&
+      storeState.accessToken !== token &&
+      storeState.accessToken === rotation.nextToken &&
+      storeState.captainId === requestCaptainId &&
+      storeState.captainId === rotation.captainId &&
+      storeState.sessionEpoch === rotation.epochAfterRotation
+    ) {
+      return executeCaptainApiFetch<T>(path, init, true);
+    }
+
+    // A-03: Only refresh if we are still in the exact same session epoch that originated the request
+    if (
+      storeState.sessionEpoch === requestEpoch &&
+      storeState.refreshToken !== null &&
+      storeState.sessionStatus !== 'UNKNOWN_REFRESH_RESULT'
+    ) {
+      const refreshedToken = await refreshCaptainSession();
+      const postRefreshState = useCaptainStore.getState();
+      if (
+        refreshedToken &&
+        postRefreshState.accessToken === refreshedToken &&
+        postRefreshState.captainId === requestCaptainId
+      ) {
+        return executeCaptainApiFetch<T>(path, init, true);
+      }
     }
   }
 
@@ -135,9 +226,14 @@ export async function captainApiFetch<T>(path: string, init?: CaptainApiRequestI
   }
 }
 
+export async function captainApiFetch<T>(path: string, init?: CaptainApiRequestInit): Promise<T> {
+  return executeCaptainApiFetch<T>(path, init, false);
+}
+
 export async function requestCaptainOtp(phone: string): Promise<{ cooldownSeconds: number }> {
   return captainApiFetch<{ cooldownSeconds: number }>('/auth/otp/request', {
     method: 'POST',
+    skipAuthRefresh: true,
     body: JSON.stringify({ phone, role: 'CAPTAIN' }),
   });
 }
@@ -145,6 +241,7 @@ export async function requestCaptainOtp(phone: string): Promise<{ cooldownSecond
 export async function verifyCaptainOtp(phone: string, otp: string): Promise<AuthTokenResponse> {
   return captainApiFetch<AuthTokenResponse>('/auth/otp/verify', {
     method: 'POST',
+    skipAuthRefresh: true,
     body: JSON.stringify({ phone, otp, role: 'CAPTAIN' }),
   });
 }
@@ -171,6 +268,7 @@ export async function submitCaptainApplication(params: {
 export async function uploadCaptainApplicationDocument(
   docType: CaptainApplicationDocType,
   asset: { uri: string; type: string; fileName?: string | null },
+  signal?: AbortSignal,
 ): Promise<void> {
   const form = new FormData();
   form.append('file', {
@@ -182,10 +280,13 @@ export async function uploadCaptainApplicationDocument(
     method: 'POST',
     body: form,
     timeoutMs: 30_000,
+    ...(signal ? { signal } : {}),
   });
 }
 
-export async function refreshCaptainSession(): Promise<string | null> {
+export async function refreshCaptainSession(
+  timeoutMs: number = AUTH_REQUEST_TIMEOUT_MS,
+): Promise<string | null> {
   const current = useCaptainStore.getState();
   if (current.sessionStatus === 'UNKNOWN_REFRESH_RESULT') {
     return null;
@@ -200,14 +301,19 @@ export async function refreshCaptainSession(): Promise<string | null> {
 
   const capturedEpoch = current.sessionEpoch;
   const capturedRefreshToken = current.refreshToken;
+  const capturedAccessToken = current.accessToken;
 
   inFlightRefresh = (async () => {
     try {
-      const response = await fetch(`${getCaptainApiBaseUrl()}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: capturedRefreshToken }),
-      });
+      const response = await fetchWithTimeout(
+        `${getCaptainApiBaseUrl()}/auth/refresh`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: capturedRefreshToken }),
+        },
+        timeoutMs,
+      );
 
       if (useCaptainStore.getState().sessionEpoch !== capturedEpoch) {
         return null;
@@ -238,6 +344,12 @@ export async function refreshCaptainSession(): Promise<string | null> {
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
       });
+      const epochAfterRotation = useCaptainStore.getState().sessionEpoch;
+      recordRotatedToken(capturedAccessToken, {
+        nextToken: data.accessToken,
+        captainId: data.user.id,
+        epochAfterRotation,
+      });
       return data.accessToken;
     } catch {
       if (useCaptainStore.getState().sessionEpoch === capturedEpoch) {
@@ -252,27 +364,39 @@ export async function refreshCaptainSession(): Promise<string | null> {
   return inFlightRefresh;
 }
 
-export async function logoutCaptainSession(): Promise<{ serverRevoked: boolean }> {
+export async function logoutCaptainSession(
+  timeoutMs: number = AUTH_REQUEST_TIMEOUT_MS,
+): Promise<{ serverRevoked: boolean }> {
   const refreshToken = useCaptainStore.getState().refreshToken;
+  rotatedAccessTokens.clear();
   useCaptainStore.getState().clearSession();
+  const postClearEpoch = useCaptainStore.getState().sessionEpoch;
 
   if (!refreshToken) {
     return { serverRevoked: true };
   }
 
   try {
-    const response = await fetch(`${getCaptainApiBaseUrl()}/auth/logout`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    });
+    const response = await fetchWithTimeout(
+      `${getCaptainApiBaseUrl()}/auth/logout`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      },
+      timeoutMs,
+    );
     if (!response.ok) {
-      useCaptainStore.getState().setSessionNotice('SERVER_LOGOUT_UNCONFIRMED');
+      if (useCaptainStore.getState().sessionEpoch === postClearEpoch) {
+        useCaptainStore.getState().setSessionNotice('SERVER_LOGOUT_UNCONFIRMED');
+      }
       return { serverRevoked: false };
     }
     return { serverRevoked: true };
   } catch {
-    useCaptainStore.getState().setSessionNotice('SERVER_LOGOUT_UNCONFIRMED');
+    if (useCaptainStore.getState().sessionEpoch === postClearEpoch) {
+      useCaptainStore.getState().setSessionNotice('SERVER_LOGOUT_UNCONFIRMED');
+    }
     return { serverRevoked: false };
   }
 }

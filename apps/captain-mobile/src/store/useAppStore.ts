@@ -1,4 +1,10 @@
 import { DEFAULT_LOCALE, isRtl, SupportedLocale } from '@basyta/localization';
+import {
+  CaptainApprovalStatus as SharedCaptainApprovalStatus,
+  CaptainAvailability as SharedCaptainAvailability,
+  ServiceType,
+  VehicleType as SharedVehicleType,
+} from '@basyta/shared-types';
 import { I18nManager } from 'react-native';
 import { create } from 'zustand';
 import { TrackingUiState } from '../tracking/adaptiveLocationCollector';
@@ -13,19 +19,43 @@ export type CaptainSessionNotice =
   | 'SERVER_LOGOUT_UNCONFIRMED'
   | null;
 
-export type CaptainApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
-export type CaptainAvailability = 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE';
-export type CaptainVehicleType = 'MOTORCYCLE' | 'TRICYCLE';
+export type CaptainApprovalStatus = `${SharedCaptainApprovalStatus}`;
+export type CaptainAvailability = `${SharedCaptainAvailability}`;
+export type CaptainVehicleType = `${SharedVehicleType}`;
+
+export interface CaptainProfileUserDto {
+  id: string;
+  phone: string | null;
+  status: string;
+  preferredLang: string;
+}
+
+export interface CaptainProfileDocumentDto {
+  id: string;
+  captainId: string;
+  docType: string;
+  verificationStatus: string;
+  createdAt?: string;
+}
+
+export interface CaptainProfileActiveAssignmentDto {
+  captainId: string;
+  orderType: ServiceType;
+  orderId: string;
+  assignedAt?: string;
+}
 
 export interface CaptainProfileDto {
   userId: string;
   fullName: string | null;
   vehicleType: CaptainVehicleType;
-  plateNumber: string | null;
   approvalStatus: CaptainApprovalStatus;
   availability: CaptainAvailability;
   rejectionReason: string | null;
   ratingAvg: string;
+  user?: CaptainProfileUserDto;
+  documents?: CaptainProfileDocumentDto[];
+  activeAssignment?: CaptainProfileActiveAssignmentDto | null;
 }
 
 interface CaptainAppState {

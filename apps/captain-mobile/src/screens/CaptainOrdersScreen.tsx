@@ -8,7 +8,7 @@ import {
   fetchCaptainOffers,
 } from '../orders/captainOrdersApi';
 import { useCaptainStore } from '../store/useAppStore';
-import { captainTheme } from '../theme/theme';
+import { captainFont, captainTheme } from '../theme/theme';
 import {
   getOrCreateOrderLifecycleController,
   runStartupRecoveryIfAuthenticated,
@@ -112,17 +112,19 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: captainTheme.typography.sizes.heading,
-    fontWeight: '700',
+    ...captainFont('bold'),
     color: captainTheme.colors.navy,
     marginBottom: captainTheme.spacing.sm,
   },
   meta: {
     fontSize: captainTheme.typography.sizes.body,
+    ...captainFont('regular'),
     color: captainTheme.colors.textPrimary,
     marginBottom: captainTheme.spacing.md,
   },
   error: {
     color: '#B91C1C',
+    ...captainFont('semiBold'),
     marginBottom: captainTheme.spacing.md,
   },
   card: {
@@ -133,7 +135,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: captainTheme.typography.sizes.subtitle,
-    fontWeight: '600',
+    ...captainFont('semiBold'),
     color: captainTheme.colors.navy,
     marginBottom: captainTheme.spacing.sm,
   },
@@ -146,6 +148,6 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: captainTheme.colors.navy,
-    fontWeight: '700',
+    ...captainFont('bold'),
   },
 });

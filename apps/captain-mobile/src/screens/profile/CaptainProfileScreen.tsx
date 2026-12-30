@@ -20,32 +20,60 @@ import {
   fetchCaptainProfile,
   logoutCaptainSession,
 } from '../../lib/apiClient';
+import {
+  CaptainApprovalStatus,
+  CaptainAvailability,
+  useCaptainStore,
+} from '../../store/useAppStore';
+import { captainFont, captainTheme } from '../../theme/theme';
 import { CaptainApplicationForm } from './CaptainApplicationForm';
-import { CaptainApprovalStatus, useCaptainStore } from '../../store/useAppStore';
-import { captainTheme } from '../../theme/theme';
 
-function getApprovalTone(status: CaptainApprovalStatus): BadgeTone {
+export function getApprovalTone(status: CaptainApprovalStatus | string): BadgeTone {
   switch (status) {
     case 'APPROVED':
       return 'green';
     case 'PENDING':
+    case 'UNDER_REVIEW':
       return 'golden';
     case 'REJECTED':
     case 'SUSPENDED':
       return 'coral';
+    default:
+      return 'neutral';
   }
 }
 
-function getApprovalLabel(status: CaptainApprovalStatus, locale: 'ar' | 'en'): string {
+export function getApprovalLabel(
+  status: CaptainApprovalStatus | string,
+  locale: 'ar' | 'en',
+): string {
   switch (status) {
     case 'APPROVED':
       return translate(locale, 'captainApp.profile.statusApproved');
     case 'PENDING':
       return translate(locale, 'captainApp.profile.statusPending');
+    case 'UNDER_REVIEW':
+      return translate(locale, 'captainApp.profile.statusUnderReview');
     case 'REJECTED':
       return translate(locale, 'captainApp.profile.statusRejected');
     case 'SUSPENDED':
       return translate(locale, 'captainApp.profile.statusSuspended');
+    default:
+      return translate(locale, 'captainApp.profile.statusUnknown');
+  }
+}
+
+export function getAvailabilityLabel(
+  availability: CaptainAvailability | string,
+  locale: 'ar' | 'en',
+): string {
+  switch (availability) {
+    case 'AVAILABLE':
+      return translate(locale, 'captainApp.profile.availabilityAvailable');
+    case 'UNAVAILABLE':
+      return translate(locale, 'captainApp.profile.availabilityUnavailable');
+    default:
+      return translate(locale, 'captainApp.profile.statusUnknown');
   }
 }
 
@@ -111,6 +139,9 @@ export const CaptainProfileScreen: React.FC = () => {
             application={applicationQuery.data?.application ?? null}
             phone={applicationQuery.data?.phone ?? null}
             onUpdated={() => void applicationQuery.refetch()}
+            onApproved={() => {
+              void profileQuery.refetch();
+            }}
           />
         )
       ) : profileQuery.isError ? (
@@ -129,6 +160,15 @@ export const CaptainProfileScreen: React.FC = () => {
               label={getApprovalLabel(profileQuery.data.approvalStatus, locale)}
               tone={getApprovalTone(profileQuery.data.approvalStatus)}
             />
+            {profileQuery.data.approvalStatus === 'REJECTED' &&
+            profileQuery.data.rejectionReason ? (
+              <View style={styles.rejectionBox}>
+                <Text style={styles.rejectionTitle}>
+                  {translate(locale, 'captainApp.profile.rejectionReason')}
+                </Text>
+                <Text style={styles.rejectionBody}>{profileQuery.data.rejectionReason}</Text>
+              </View>
+            ) : null}
             {profileQuery.data.approvalStatus !== 'APPROVED' ? (
               <Text style={styles.hint}>
                 {translate(locale, 'captainApp.profile.profilePendingHint')}
@@ -147,7 +187,7 @@ export const CaptainProfileScreen: React.FC = () => {
             />
             <StatCard
               label={translate(locale, 'captainApp.profile.availabilityStatus')}
-              value={profileQuery.data.availability}
+              value={getAvailabilityLabel(profileQuery.data.availability, locale)}
             />
             <StatCard
               label={translate(locale, 'captainApp.profile.rating')}
@@ -178,7 +218,7 @@ export const CaptainProfileScreen: React.FC = () => {
         animationType="fade"
         onRequestClose={() => setConfirmLogoutOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={styles.modalBackdrop} accessibilityViewIsModal>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
               {translate(locale, 'captainApp.profile.logoutConfirmTitle')}
@@ -222,13 +262,31 @@ const styles = StyleSheet.create({
   name: {
     color: captainTheme.colors.navy,
     fontSize: 20,
-    fontWeight: '800',
-    fontFamily: 'Cairo',
+    ...captainFont('extraBold'),
+  },
+  rejectionBox: {
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: captainTheme.colors.coral,
+    borderRadius: captainTheme.radius.md,
+    padding: captainTheme.spacing.sm,
+    marginTop: captainTheme.spacing.xs,
+    gap: 2,
+  },
+  rejectionTitle: {
+    color: captainTheme.colors.coralDark,
+    fontSize: 13,
+    ...captainFont('bold'),
+  },
+  rejectionBody: {
+    color: captainTheme.colors.textPrimary,
+    fontSize: 13,
+    ...captainFont('regular'),
   },
   hint: {
     color: captainTheme.colors.textMuted,
     fontSize: 13,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
     marginTop: 4,
   },
   grid: {
@@ -257,13 +315,12 @@ const styles = StyleSheet.create({
   modalTitle: {
     color: captainTheme.colors.navy,
     fontSize: 18,
-    fontWeight: '800',
-    fontFamily: 'Cairo',
+    ...captainFont('extraBold'),
   },
   modalBody: {
     color: captainTheme.colors.textMuted,
     fontSize: 14,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
   },
   modalActions: {
     gap: captainTheme.spacing.sm,

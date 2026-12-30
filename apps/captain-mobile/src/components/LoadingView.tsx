@@ -2,7 +2,7 @@ import { translate } from '@basyta/localization';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useCaptainStore } from '../store/useAppStore';
-import { captainTheme } from '../theme/theme';
+import { captainFont, captainTheme } from '../theme/theme';
 
 export const LoadingView: React.FC = () => {
   const locale = useCaptainStore((s) => s.locale);
@@ -26,5 +26,6 @@ const styles = StyleSheet.create({
     marginTop: captainTheme.spacing.md,
     color: captainTheme.colors.textPrimary,
     fontSize: captainTheme.typography.sizes.body,
+    ...captainFont('regular'),
   },
 });

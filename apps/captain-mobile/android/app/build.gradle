@@ -50,6 +50,36 @@ if (isReleasePackagingTaskRequested) {
     }
 }
 
+def embeddedBundleFile = file("src/main/assets/index.android.bundle")
+def embeddedBundleHeader = embeddedBundleFile.exists()
+    ? embeddedBundleFile.withReader("UTF-8") { reader ->
+        char[] buf = new char[1024]
+        int read = reader.read(buf, 0, buf.length)
+        read > 0 ? new String(buf, 0, read) : ""
+    }
+    : ""
+
+def isDebugPackagingTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    def lower = taskName.toLowerCase()
+    lower.contains("assembledebug") ||
+        lower.contains("packagedebug") ||
+        lower.contains("installdebug")
+}
+
+if (isReleasePackagingTaskRequested && embeddedBundleHeader.contains("__DEV__=true")) {
+    throw new GradleException(
+        "Refusing to package a release build while src/main/assets/index.android.bundle contains a debug bundle (__DEV__=true). " +
+            "Run `pnpm --filter @basyta/captain-mobile bundle:android:release` or remove the debug bundle first."
+    )
+}
+
+if (isDebugPackagingTaskRequested && embeddedBundleHeader.contains("__DEV__=false")) {
+    throw new GradleException(
+        "Refusing to package a debug build while src/main/assets/index.android.bundle contains a release bundle (__DEV__=false). " +
+            "Run `pnpm --filter @basyta/captain-mobile bundle:android:debug` first."
+    )
+}
+
 android {
     namespace = "com.basyta.captain"
     compileSdk = 35

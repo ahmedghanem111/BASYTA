@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { captainTheme } from '../../theme/theme';
+import { captainFont, captainTheme } from '../../theme/theme';
 import { PrimaryButton, SecondaryButton } from './Buttons';
 
 export const EmptyState: React.FC<{ title: string; description?: string }> = ({
@@ -59,14 +59,13 @@ const styles = StyleSheet.create({
   emptyTitle: {
     color: captainTheme.colors.navy,
     fontSize: 16,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
     textAlign: 'center',
   },
   emptyBody: {
     color: captainTheme.colors.textMuted,
     fontSize: 14,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
     textAlign: 'center',
   },
   errorCard: {
@@ -80,8 +79,7 @@ const styles = StyleSheet.create({
   errorText: {
     color: captainTheme.colors.coralDark,
     fontSize: 14,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
   },
   offlineCard: {
     backgroundColor: '#FEF4E6',
@@ -94,8 +92,7 @@ const styles = StyleSheet.create({
   offlineText: {
     color: captainTheme.colors.navy,
     fontSize: 14,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
   },
   loadingCard: {
     padding: captainTheme.spacing.xl,
@@ -106,6 +103,6 @@ const styles = StyleSheet.create({
   loadingText: {
     color: captainTheme.colors.textMuted,
     fontSize: 14,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
   },
 });

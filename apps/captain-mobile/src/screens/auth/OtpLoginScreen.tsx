@@ -1,4 +1,5 @@
 import { translate } from '@basyta/localization';
+import { normalizeEgyptianMobilePhone } from '@basyta/shared-types';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -13,22 +14,12 @@ import {
 import { CaptainApiError, requestCaptainOtp } from '../../lib/apiClient';
 import type { CaptainAuthStackParamList } from '../../navigation/RootNavigator';
 import { useCaptainStore } from '../../store/useAppStore';
-import { captainTheme } from '../../theme/theme';
+import { captainFont, captainTheme } from '../../theme/theme';
 
 type Props = NativeStackScreenProps<CaptainAuthStackParamList, 'OtpLogin'>;
 
 export function normalizeEgyptianPhoneToE164(raw: string): string | null {
-  const digits = raw.replace(/\D/g, '');
-  let localTen = digits;
-  if (digits.startsWith('20') && digits.length === 12) {
-    localTen = digits.slice(2);
-  } else if (digits.startsWith('0') && digits.length === 11) {
-    localTen = digits.slice(1);
-  }
-  if (!/^1[0125]\d{8}$/.test(localTen)) {
-    return null;
-  }
-  return `+20${localTen}`;
+  return normalizeEgyptianMobilePhone(raw);
 }
 
 function mapOtpRequestError(err: unknown, locale: 'ar' | 'en'): string {
@@ -92,7 +83,7 @@ export const OtpLoginScreen: React.FC<Props> = ({ navigation }) => {
         {sessionNotice === 'SERVER_LOGOUT_UNCONFIRMED' ? (
           <OfflineBanner
             message={translate(locale, 'captainApp.profile.logoutUnconfirmed')}
-            actionLabel={translate(locale, 'adminWeb.ui.close')}
+            actionLabel={translate(locale, 'common.close')}
             onAction={() => setSessionNotice(null)}
           />
         ) : null}
@@ -115,6 +106,10 @@ export const OtpLoginScreen: React.FC<Props> = ({ navigation }) => {
             if (fieldError) setFieldError(null);
           }}
           keyboardType="phone-pad"
+          autoComplete="tel"
+          textContentType="telephoneNumber"
+          returnKeyType="done"
+          onSubmitEditing={() => void handleSubmit()}
           placeholder={translate(locale, 'captainApp.auth.phonePlaceholder')}
           errorText={fieldError}
           editable={!isSubmitting}
@@ -144,6 +139,6 @@ const styles = StyleSheet.create({
   subtitle: {
     color: captainTheme.colors.textMuted,
     fontSize: 15,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
   },
 });

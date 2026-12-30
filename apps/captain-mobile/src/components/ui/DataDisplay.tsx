@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { captainTheme } from '../../theme/theme';
+import { captainFont, captainTheme } from '../../theme/theme';
 
 export type BadgeTone = 'turquoise' | 'orange' | 'green' | 'golden' | 'coral' | 'neutral';
 
@@ -13,11 +13,18 @@ const TONE_COLORS: Record<BadgeTone, { bg: string; fg: string }> = {
   neutral: { bg: '#E9EEF4', fg: captainTheme.colors.textMuted },
 };
 
+export function resolveBadgePalette(tone?: BadgeTone | string): { bg: string; fg: string } {
+  if (tone && Object.prototype.hasOwnProperty.call(TONE_COLORS, tone)) {
+    return TONE_COLORS[tone as BadgeTone];
+  }
+  return TONE_COLORS.neutral;
+}
+
 export const StatusBadge: React.FC<{ label: string; tone?: BadgeTone }> = ({
   label,
   tone = 'neutral',
 }) => {
-  const palette = TONE_COLORS[tone];
+  const palette = resolveBadgePalette(tone);
   return (
     <View style={[styles.badge, { backgroundColor: palette.bg }]}>
       <Text style={[styles.badgeText, { color: palette.fg }]}>{label}</Text>
@@ -56,8 +63,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 12,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
   },
   statCard: {
     backgroundColor: captainTheme.colors.surface,
@@ -70,19 +76,17 @@ const styles = StyleSheet.create({
   statLabel: {
     color: captainTheme.colors.textMuted,
     fontSize: 13,
-    fontWeight: '600',
-    fontFamily: 'Cairo',
+    ...captainFont('semiBold'),
   },
   statValue: {
     color: captainTheme.colors.navy,
     fontSize: 22,
-    fontWeight: '800',
-    fontFamily: 'Cairo',
+    ...captainFont('extraBold'),
   },
   statHint: {
     color: captainTheme.colors.textSecondary,
     fontSize: 12,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
   },
   sectionHeader: {
     gap: 2,
@@ -90,12 +94,11 @@ const styles = StyleSheet.create({
   sectionTitle: {
     color: captainTheme.colors.navy,
     fontSize: 17,
-    fontWeight: '700',
-    fontFamily: 'Cairo',
+    ...captainFont('bold'),
   },
   sectionSubtitle: {
     color: captainTheme.colors.textMuted,
     fontSize: 13,
-    fontFamily: 'Cairo',
+    ...captainFont('regular'),
   },
 });
