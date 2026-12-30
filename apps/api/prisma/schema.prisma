@@ -1,0 +1,1059 @@
+// BASYTA Phase 07 Backend Core Schema
+// PostgreSQL + PostGIS + Prisma (Strict DECIMAL for financial amounts)
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis]
+}
+
+enum UserRole {
+  CUSTOMER
+  CAPTAIN
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum SupportedLang {
+  ar
+  en
+}
+
+enum CaptainApprovalStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum CaptainApplicationStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum CaptainAvailability {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum VehicleType {
+  MOTORCYCLE
+  TRICYCLE
+}
+
+enum CaptainDocType {
+  NATIONAL_ID_FRONT
+  NATIONAL_ID_BACK
+  DRIVER_LICENSE
+  VEHICLE_LICENSE
+  PERSONAL_PHOTO
+  CRIMINAL_RECORD
+}
+
+enum DocVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderType {
+  RIDE
+  DELIVERY
+  RIDE_OR_DELIVERY
+}
+
+enum RideStatus {
+  REQUESTED
+  SEARCHING_FOR_CAPTAIN
+  ACCEPTED
+  CAPTAIN_ARRIVING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum DeliveryStatus {
+  REQUESTED
+  SEARCHING_FOR_CAPTAIN
+  ACCEPTED
+  CAPTAIN_GOING_TO_PICKUP
+  PACKAGE_PICKED_UP
+  IN_DELIVERY
+  DELIVERED
+  CANCELLED
+  EXPIRED
+}
+
+enum DeliveryPayer {
+  SENDER
+  RECEIVER
+}
+
+enum CaptainOfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  CANCELLED
+}
+
+enum CancellationFeeIntentStatus {
+  NONE
+  PENDING_FINANCIAL_POSTING
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+  ABANDONED
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+enum FinancialTransactionType {
+  RIDE_COMMISSION
+  DELIVERY_COMMISSION
+  CANCELLATION_FEE_ASSESSED
+  CANCELLATION_FEE_COLLECTED
+  CAPTAIN_PAYMENT_CONFIRMED
+  SETTLEMENT_ADJUSTMENT
+  REVERSAL
+}
+
+enum FinancialTransactionStatus {
+  POSTED
+  REVERSED
+}
+
+enum CancellationFeeStatus {
+  ASSESSED
+  COLLECTED
+  REVERSED
+}
+
+enum CaptainPaymentMethod {
+  CASH_HANDOVER
+  BANK_TRANSFER
+  E_WALLET_TRANSFER
+}
+
+enum CaptainPaymentStatus {
+  PENDING
+  UNDER_REVIEW
+  CONFIRMED
+  REJECTED
+  CANCELLED
+  REVERSED
+}
+
+enum SettlementStatus {
+  GENERATED
+  UNDER_REVIEW
+  APPROVED
+  CLOSED
+}
+
+enum SettlementItemType {
+  RIDE_ORDER
+  DELIVERY_ORDER
+  CANCELLATION_FEE
+  CAPTAIN_PAYMENT
+  ADJUSTMENT
+}
+
+enum SettlementObjectionStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+}
+
+model AdminRole {
+  id          String                @id @default(uuid()) @db.Uuid
+  code        String                @unique
+  nameAr      String                @map("name_ar")
+  nameEn      String                @map("name_en")
+  createdAt   DateTime              @default(now()) @map("created_at")
+  permissions AdminRolePermission[]
+  users       User[]
+
+  @@map("admin_roles")
+}
+
+model AdminPermission {
+  id          String                @id @default(uuid()) @db.Uuid
+  code        String                @unique
+  description String
+  roles       AdminRolePermission[]
+
+  @@map("admin_permissions")
+}
+
+model AdminRolePermission {
+  roleId       String          @map("role_id") @db.Uuid
+  permissionId String          @map("permission_id") @db.Uuid
+  role         AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("admin_role_permissions")
+}
+
+model User {
+  id                          String                   @id @default(uuid()) @db.Uuid
+  phone                       String?                  @unique
+  email                       String?                  @unique
+  passwordHash                String?                  @map("password_hash")
+  role                        UserRole
+  status                      UserStatus               @default(ACTIVE)
+  preferredLang               SupportedLang            @default(ar) @map("preferred_lang")
+  adminRoleId                 String?                  @map("admin_role_id") @db.Uuid
+  adminRole                   AdminRole?               @relation(fields: [adminRoleId], references: [id], onDelete: SetNull)
+  createdAt                   DateTime                 @default(now()) @map("created_at")
+  updatedAt                   DateTime                 @updatedAt @map("updated_at")
+  customerProfile             CustomerProfile?
+  captainProfile              CaptainProfile?
+  captainNationalIdentity     CaptainNationalIdentity?
+  captainApplication          CaptainApplication?
+  reviewedCaptainApplications CaptainApplication[]     @relation("CaptainApplicationReviewer")
+  refreshSessions             RefreshSession[]
+  auditLogs                   AuditLog[]               @relation("AuditActor")
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model RefreshSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  ipAddress String?   @map("ip_address")
+  userAgent String?   @map("user_agent")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, revokedAt])
+  @@map("refresh_sessions")
+}
+
+model OtpChallenge {
+  id          String    @id @default(uuid()) @db.Uuid
+  phone       String
+  purpose     String    @default("AUTH_LOGIN")
+  salt        String
+  otpHmac     String    @map("otp_hmac")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  resendCount Int       @default(0) @map("resend_count")
+  lastSentAt  DateTime  @default(now()) @map("last_sent_at")
+  expiresAt   DateTime  @map("expires_at")
+  consumedAt  DateTime? @map("consumed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([phone, purpose, createdAt(sort: Desc)])
+  @@map("otp_challenges")
+}
+
+model CustomerProfile {
+  userId             String          @id @map("user_id") @db.Uuid
+  user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName           String?         @map("full_name")
+  customerDueBalance Decimal         @default(0.00) @map("customer_due_balance") @db.Decimal(12, 2)
+  ratingAvg          Decimal         @default(0.00) @map("rating_avg") @db.Decimal(3, 2)
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+  rideOrders         RideOrder[]     @relation("CustomerRideOrders")
+  deliveryOrders     DeliveryOrder[] @relation("CustomerDeliveryOrders")
+
+  @@map("customer_profiles")
+}
+
+model CaptainProfile {
+  userId                 String                   @id @map("user_id") @db.Uuid
+  user                   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName               String                   @map("full_name")
+  vehicleType            VehicleType              @map("vehicle_type")
+  approvalStatus         CaptainApprovalStatus    @default(PENDING) @map("approval_status")
+  rejectionReason        String?                  @map("rejection_reason")
+  availability           CaptainAvailability      @default(UNAVAILABLE)
+  ratingAvg              Decimal                  @default(0.00) @map("rating_avg") @db.Decimal(3, 2)
+  createdAt              DateTime                 @default(now()) @map("created_at")
+  updatedAt              DateTime                 @updatedAt @map("updated_at")
+  documents              CaptainDocument[]
+  activeAssignment       CaptainActiveAssignment?
+  rideOrders             RideOrder[]              @relation("CaptainRideOrders")
+  deliveryOrders         DeliveryOrder[]          @relation("CaptainDeliveryOrders")
+  offers                 CaptainOffer[]
+  locationUpdates        LocationUpdate[]
+  currentLocation        CaptainCurrentLocation?
+  nationalIdentity       CaptainNationalIdentity? @relation(fields: [nationalIdentityUserId], references: [userId], onDelete: SetNull)
+  nationalIdentityUserId String?                  @unique @map("national_identity_user_id") @db.Uuid
+
+  @@index([approvalStatus, availability])
+  @@map("captain_profiles")
+}
+
+model CaptainNationalIdentity {
+  userId         String              @id @map("user_id") @db.Uuid
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nationalId     String              @unique @map("national_id") @db.VarChar(14)
+  application    CaptainApplication?
+  captainProfile CaptainProfile?
+
+  @@map("captain_national_identities")
+}
+
+model CaptainApplication {
+  userId                 String                       @id @map("user_id") @db.Uuid
+  user                   User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nationalIdentityUserId String                       @unique @map("national_identity_user_id") @db.Uuid
+  nationalIdentity       CaptainNationalIdentity      @relation(fields: [nationalIdentityUserId], references: [userId], onDelete: Cascade)
+  fullName               String                       @map("full_name") @db.VarChar(100)
+  vehicleType            VehicleType                  @map("vehicle_type")
+  status                 CaptainApplicationStatus     @default(PENDING)
+  rejectionReason        String?                      @map("rejection_reason") @db.VarChar(500)
+  reviewedByUserId       String?                      @map("reviewed_by_user_id") @db.Uuid
+  reviewedByUser         User?                        @relation("CaptainApplicationReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewedAt             DateTime?                    @map("reviewed_at")
+  createdAt              DateTime                     @default(now()) @map("created_at")
+  updatedAt              DateTime                     @updatedAt @map("updated_at")
+  documents              CaptainApplicationDocument[]
+
+  @@index([status, createdAt])
+  @@map("captain_applications")
+}
+
+model CaptainApplicationDocument {
+  id            String             @id @default(uuid()) @db.Uuid
+  applicationId String             @map("application_id") @db.Uuid
+  application   CaptainApplication @relation(fields: [applicationId], references: [userId], onDelete: Cascade)
+  docType       CaptainDocType     @map("doc_type")
+  storageKey    String             @unique @map("storage_key")
+  mimeType      String             @map("mime_type") @db.VarChar(32)
+  sizeBytes     Int                @map("size_bytes")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  @@unique([applicationId, docType])
+  @@map("captain_application_documents")
+}
+
+model CaptainDocument {
+  id                 String                @id @default(uuid()) @db.Uuid
+  captainId          String                @map("captain_id") @db.Uuid
+  captain            CaptainProfile        @relation(fields: [captainId], references: [userId], onDelete: Cascade)
+  docType            CaptainDocType        @map("doc_type")
+  storageKey         String                @map("storage_key")
+  verificationStatus DocVerificationStatus @default(PENDING) @map("verification_status")
+  notes              String?
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  @@unique([captainId, docType])
+  @@map("captain_documents")
+}
+
+model CaptainActiveAssignment {
+  captainId  String         @id @map("captain_id") @db.Uuid
+  captain    CaptainProfile @relation(fields: [captainId], references: [userId], onDelete: Cascade)
+  orderType  OrderType      @map("order_type")
+  orderId    String         @map("order_id") @db.Uuid
+  assignedAt DateTime       @default(now()) @map("assigned_at")
+
+  @@unique([orderType, orderId])
+  @@map("captain_active_assignments")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  actor       User?    @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorRole   String   @map("actor_role")
+  action      String
+  targetType  String   @map("target_type")
+  targetId    String?  @map("target_id")
+  beforeJson  Json?    @map("before_json")
+  afterJson   Json?    @map("after_json")
+  ipAddress   String?  @map("ip_address")
+  requestId   String?  @map("request_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([action, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+model PlatformSetting {
+  key         String   @id
+  valueJson   Json     @map("value_json")
+  description String
+  updatedBy   String?  @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+model ServiceArea {
+  id        String         @id @default(uuid()) @db.Uuid
+  nameAr    String         @map("name_ar")
+  nameEn    String         @map("name_en")
+  centerLat Decimal        @map("center_lat") @db.Decimal(10, 7)
+  centerLng Decimal        @map("center_lng") @db.Decimal(10, 7)
+  currency  String         @default("EGP")
+  isActive  Boolean        @default(true) @map("is_active")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+  zones     ServiceZone[]
+  points    ServicePoint[]
+  routes    Route[]
+
+  @@index([isActive])
+  @@map("service_areas")
+}
+
+model ServiceZone {
+  id           String                                  @id @default(uuid()) @db.Uuid
+  areaId       String                                  @map("area_id") @db.Uuid
+  area         ServiceArea                             @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  nameAr       String                                  @map("name_ar")
+  nameEn       String                                  @map("name_en")
+  boundary     Unsupported("geometry(Geometry, 4326)")
+  priority     Int                                     @default(0)
+  isActive     Boolean                                 @default(true) @map("is_active")
+  createdAt    DateTime                                @default(now()) @map("created_at")
+  updatedAt    DateTime                                @updatedAt @map("updated_at")
+  points       ServicePoint[]
+  originRoutes Route[]                                 @relation("RouteOriginZone")
+
+  @@index([areaId, isActive])
+  @@map("service_zones")
+}
+
+model ServicePoint {
+  id                String                               @id @default(uuid()) @db.Uuid
+  areaId            String                               @map("area_id") @db.Uuid
+  area              ServiceArea                          @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  zoneId            String                               @map("zone_id") @db.Uuid
+  zone              ServiceZone                          @relation(fields: [zoneId], references: [id], onDelete: Restrict)
+  nameAr            String                               @map("name_ar")
+  nameEn            String                               @map("name_en")
+  lat               Decimal                              @db.Decimal(10, 7)
+  lng               Decimal                              @db.Decimal(10, 7)
+  location          Unsupported("geometry(Point, 4326)")
+  displayOrder      Int                                  @default(0) @map("display_order")
+  isActive          Boolean                              @default(true) @map("is_active")
+  createdAt         DateTime                             @default(now()) @map("created_at")
+  updatedAt         DateTime                             @updatedAt @map("updated_at")
+  originRoutes      Route[]                              @relation("RouteOriginPoint")
+  destinationRoutes Route[]                              @relation("RouteDestinationPoint")
+  rideDestinations  RideOrder[]                          @relation("RideDestinationPoint")
+  delivDestinations DeliveryOrder[]                      @relation("DeliveryDestinationPoint")
+
+  @@index([areaId, zoneId, isActive])
+  @@index([displayOrder])
+  @@map("service_points")
+}
+
+model Route {
+  id                 String          @id @default(uuid()) @db.Uuid
+  areaId             String          @map("area_id") @db.Uuid
+  area               ServiceArea     @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  originZoneId       String          @map("origin_zone_id") @db.Uuid
+  originZone         ServiceZone     @relation("RouteOriginZone", fields: [originZoneId], references: [id], onDelete: Restrict)
+  originPointId      String?         @map("origin_point_id") @db.Uuid
+  originPoint        ServicePoint?   @relation("RouteOriginPoint", fields: [originPointId], references: [id], onDelete: Restrict)
+  destinationPointId String          @map("destination_point_id") @db.Uuid
+  destinationPoint   ServicePoint    @relation("RouteDestinationPoint", fields: [destinationPointId], references: [id], onDelete: Restrict)
+  serviceType        OrderType       @map("service_type")
+  fareAmount         Decimal         @map("fare_amount") @db.Decimal(12, 2)
+  currency           String          @default("EGP")
+  adminRouteGeometry Json?           @map("admin_route_geometry")
+  descriptionAr      String?         @map("description_ar")
+  descriptionEn      String?         @map("description_en")
+  isActive           Boolean         @default(true) @map("is_active")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+  rideOrders         RideOrder[]
+  deliveryOrders     DeliveryOrder[]
+
+  @@unique([originZoneId, destinationPointId, serviceType])
+  @@index([areaId, serviceType, isActive])
+  @@map("routes")
+}
+
+model RideOrder {
+  id                 String                               @id @default(uuid()) @db.Uuid
+  orderNumber        String                               @unique @map("order_number")
+  customerId         String                               @map("customer_id") @db.Uuid
+  customer           CustomerProfile                      @relation("CustomerRideOrders", fields: [customerId], references: [userId], onDelete: Restrict)
+  captainId          String?                              @map("captain_id") @db.Uuid
+  captain            CaptainProfile?                      @relation("CaptainRideOrders", fields: [captainId], references: [userId], onDelete: Restrict)
+  routeId            String                               @map("route_id") @db.Uuid
+  route              Route                                @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  originZoneId       String                               @map("origin_zone_id") @db.Uuid
+  originPointId      String?                              @map("origin_point_id") @db.Uuid
+  destinationPointId String                               @map("destination_point_id") @db.Uuid
+  destinationPoint   ServicePoint                         @relation("RideDestinationPoint", fields: [destinationPointId], references: [id], onDelete: Restrict)
+  pickupLat          Decimal                              @map("pickup_lat") @db.Decimal(10, 7)
+  pickupLng          Decimal                              @map("pickup_lng") @db.Decimal(10, 7)
+  pickupLocation     Unsupported("geometry(Point, 4326)") @map("pickup_location")
+  vehicleType        VehicleType?                         @map("vehicle_type")
+  notes              String?
+  status             RideStatus                           @default(REQUESTED)
+  eventSeq           Int                                  @default(0) @map("event_seq")
+  fareAmount         Decimal                              @map("fare_amount") @db.Decimal(12, 2)
+  currency           String                               @default("EGP")
+  pricingSnapshotAt  DateTime                             @map("pricing_snapshot_at")
+  acceptedAt         DateTime?                            @map("accepted_at")
+  arrivingAt         DateTime?                            @map("arriving_at")
+  startedAt          DateTime?                            @map("started_at")
+  completedAt        DateTime?                            @map("completed_at")
+  cancelledAt        DateTime?                            @map("cancelled_at")
+  expiredAt          DateTime?                            @map("expired_at")
+  createdAt          DateTime                             @default(now()) @map("created_at")
+  updatedAt          DateTime                             @updatedAt @map("updated_at")
+  statusHistory      OrderStatusHistory[]
+  offers             CaptainOffer[]
+  cancellation       Cancellation?
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([captainId, status])
+  @@index([status, originZoneId])
+  @@map("ride_orders")
+}
+
+model DeliveryOrder {
+  id                  String                               @id @default(uuid()) @db.Uuid
+  orderNumber         String                               @unique @map("order_number")
+  customerId          String                               @map("customer_id") @db.Uuid
+  customer            CustomerProfile                      @relation("CustomerDeliveryOrders", fields: [customerId], references: [userId], onDelete: Restrict)
+  captainId           String?                              @map("captain_id") @db.Uuid
+  captain             CaptainProfile?                      @relation("CaptainDeliveryOrders", fields: [captainId], references: [userId], onDelete: Restrict)
+  routeId             String                               @map("route_id") @db.Uuid
+  route               Route                                @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  originZoneId        String                               @map("origin_zone_id") @db.Uuid
+  originPointId       String?                              @map("origin_point_id") @db.Uuid
+  destinationPointId  String                               @map("destination_point_id") @db.Uuid
+  destinationPoint    ServicePoint                         @relation("DeliveryDestinationPoint", fields: [destinationPointId], references: [id], onDelete: Restrict)
+  pickupLat           Decimal                              @map("pickup_lat") @db.Decimal(10, 7)
+  pickupLng           Decimal                              @map("pickup_lng") @db.Decimal(10, 7)
+  pickupLocation      Unsupported("geometry(Point, 4326)") @map("pickup_location")
+  vehicleType         VehicleType                          @map("vehicle_type")
+  deliveryDescription String                               @map("delivery_description")
+  senderName          String                               @map("sender_name")
+  senderPhone         String                               @map("sender_phone")
+  receiverName        String                               @map("receiver_name")
+  receiverPhone       String                               @map("receiver_phone")
+  payer               DeliveryPayer
+  instructions        String?
+  status              DeliveryStatus                       @default(REQUESTED)
+  eventSeq            Int                                  @default(0) @map("event_seq")
+  fareAmount          Decimal                              @map("fare_amount") @db.Decimal(12, 2)
+  currency            String                               @default("EGP")
+  pricingSnapshotAt   DateTime                             @map("pricing_snapshot_at")
+  podPhotoStorageKey  String?                              @map("pod_photo_storage_key")
+  acceptedAt          DateTime?                            @map("accepted_at")
+  goingToPickupAt     DateTime?                            @map("going_to_pickup_at")
+  pickedUpAt          DateTime?                            @map("picked_up_at")
+  inDeliveryAt        DateTime?                            @map("in_delivery_at")
+  deliveredAt         DateTime?                            @map("delivered_at")
+  cancelledAt         DateTime?                            @map("cancelled_at")
+  expiredAt           DateTime?                            @map("expired_at")
+  createdAt           DateTime                             @default(now()) @map("created_at")
+  updatedAt           DateTime                             @updatedAt @map("updated_at")
+  statusHistory       OrderStatusHistory[]
+  offers              CaptainOffer[]
+  cancellation        Cancellation?
+  proofOtps           DeliveryProofOtp[]
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([captainId, status])
+  @@index([status, originZoneId])
+  @@map("delivery_orders")
+}
+
+model OrderStatusHistory {
+  id              String         @id @default(uuid()) @db.Uuid
+  orderType       OrderType      @map("order_type")
+  rideOrderId     String?        @map("ride_order_id") @db.Uuid
+  rideOrder       RideOrder?     @relation(fields: [rideOrderId], references: [id], onDelete: Cascade)
+  deliveryOrderId String?        @map("delivery_order_id") @db.Uuid
+  deliveryOrder   DeliveryOrder? @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  fromStatus      String?        @map("from_status")
+  toStatus        String         @map("to_status")
+  actorUserId     String?        @map("actor_user_id") @db.Uuid
+  actorRole       String         @map("actor_role")
+  reason          String?
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  @@index([rideOrderId, createdAt(sort: Asc)])
+  @@index([deliveryOrderId, createdAt(sort: Asc)])
+  @@map("order_status_history")
+}
+
+model CaptainOffer {
+  id              String             @id @default(uuid()) @db.Uuid
+  captainId       String             @map("captain_id") @db.Uuid
+  captain         CaptainProfile     @relation(fields: [captainId], references: [userId], onDelete: Cascade)
+  orderType       OrderType          @map("order_type")
+  rideOrderId     String?            @map("ride_order_id") @db.Uuid
+  rideOrder       RideOrder?         @relation(fields: [rideOrderId], references: [id], onDelete: Cascade)
+  deliveryOrderId String?            @map("delivery_order_id") @db.Uuid
+  deliveryOrder   DeliveryOrder?     @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  status          CaptainOfferStatus @default(PENDING)
+  expiresAt       DateTime           @map("expires_at")
+  respondedAt     DateTime?          @map("responded_at")
+  createdAt       DateTime           @default(now()) @map("created_at")
+
+  @@unique([captainId, rideOrderId])
+  @@unique([captainId, deliveryOrderId])
+  @@index([captainId, status, expiresAt])
+  @@map("captain_offers")
+}
+
+model Cancellation {
+  id                String                      @id @default(uuid()) @db.Uuid
+  orderType         OrderType                   @map("order_type")
+  rideOrderId       String?                     @unique @map("ride_order_id") @db.Uuid
+  rideOrder         RideOrder?                  @relation(fields: [rideOrderId], references: [id], onDelete: Cascade)
+  deliveryOrderId   String?                     @unique @map("delivery_order_id") @db.Uuid
+  deliveryOrder     DeliveryOrder?              @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  cancelledByUserId String                      @map("cancelled_by_user_id") @db.Uuid
+  cancelledByRole   String                      @map("cancelled_by_role")
+  statusAtCancel    String                      @map("status_at_cancel")
+  reason            String
+  feeAmount         Decimal                     @default(0.00) @map("fee_amount") @db.Decimal(12, 2)
+  currency          String                      @default("EGP")
+  feeIntentStatus   CancellationFeeIntentStatus @default(NONE) @map("fee_intent_status")
+  idempotencyKey    String                      @unique @map("idempotency_key")
+  createdAt         DateTime                    @default(now()) @map("created_at")
+
+  @@map("cancellations")
+}
+
+model DeliveryProofOtp {
+  id              String        @id @default(uuid()) @db.Uuid
+  deliveryOrderId String        @map("delivery_order_id") @db.Uuid
+  deliveryOrder   DeliveryOrder @relation(fields: [deliveryOrderId], references: [id], onDelete: Cascade)
+  receiverPhone   String        @map("receiver_phone")
+  salt            String
+  otpHmac         String        @map("otp_hmac")
+  attempts        Int           @default(0)
+  maxAttempts     Int           @default(5) @map("max_attempts")
+  resendCount     Int           @default(0) @map("resend_count")
+  lastSentAt      DateTime      @default(now()) @map("last_sent_at")
+  expiresAt       DateTime      @map("expires_at")
+  consumedAt      DateTime?     @map("consumed_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@index([deliveryOrderId, createdAt(sort: Desc)])
+  @@map("delivery_proof_otps")
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  scope          String
+  actorUserId    String   @map("actor_user_id") @db.Uuid
+  idempotencyKey String   @map("idempotency_key")
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([scope, actorUserId, idempotencyKey])
+  @@map("idempotency_records")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  eventType     String       @map("event_type")
+  aggregateType String       @map("aggregate_type")
+  aggregateId   String       @map("aggregate_id") @db.Uuid
+  sequence      Int?
+  payload       Json
+  occurredAt    DateTime     @default(now()) @map("occurred_at")
+  publishedAt   DateTime?    @map("published_at")
+  attempts      Int          @default(0)
+  maxAttempts   Int          @default(5) @map("max_attempts")
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
+  lockedUntil   DateTime?    @map("locked_until")
+  lockedBy      String?      @map("locked_by")
+  lastError     String?      @map("last_error")
+  status        OutboxStatus @default(PENDING)
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([status, lockedUntil])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
+
+model OutboxConsumerProcessing {
+  eventId      String   @map("event_id") @db.Uuid
+  consumerName String   @map("consumer_name")
+  processedAt  DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumerName])
+  @@map("outbox_consumer_processing")
+}
+
+model ChartOfAccount {
+  id            String        @id @default(uuid()) @db.Uuid
+  code          String        @unique
+  nameAr        String        @map("name_ar")
+  nameEn        String        @map("name_en")
+  accountType   AccountType   @map("account_type")
+  normalBalance NormalBalance @map("normal_balance")
+  isSystem      Boolean       @default(true) @map("is_system")
+  isActive      Boolean       @default(true) @map("is_active")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  journalLines  JournalLine[]
+
+  @@map("chart_of_accounts")
+}
+
+model FinancialTransaction {
+  id                    String                     @id @default(uuid()) @db.Uuid
+  transactionNumber     String                     @unique @map("transaction_number")
+  transactionType       FinancialTransactionType   @map("transaction_type")
+  status                FinancialTransactionStatus @default(POSTED)
+  sourceType            String                     @map("source_type")
+  sourceId              String                     @map("source_id") @db.Uuid
+  idempotencyKey        String                     @unique @map("idempotency_key")
+  currency              String                     @default("EGP")
+  totalAmount           Decimal                    @map("total_amount") @db.Decimal(12, 2)
+  description           String
+  reason                String?
+  createdByUserId       String?                    @map("created_by_user_id") @db.Uuid
+  reversedTransactionId String?                    @unique @map("reversed_transaction_id") @db.Uuid
+  reversedTransaction   FinancialTransaction?      @relation("TransactionReversal", fields: [reversedTransactionId], references: [id], onDelete: Restrict)
+  reversalOf            FinancialTransaction?      @relation("TransactionReversal")
+  postedAt              DateTime                   @default(now()) @map("posted_at")
+  createdAt             DateTime                   @default(now()) @map("created_at")
+  journalEntries        JournalEntry[]
+  commissionSnapshots   CommissionSnapshot[]
+  paymentAllocations    PaymentAllocation[]        @relation("AllocationTargetTx")
+
+  @@index([sourceType, sourceId])
+  @@index([transactionType, postedAt(sort: Desc)])
+  @@map("financial_transactions")
+}
+
+model JournalEntry {
+  id              String               @id @default(uuid()) @db.Uuid
+  entryNumber     String               @unique @map("entry_number")
+  transactionId   String               @map("transaction_id") @db.Uuid
+  transaction     FinancialTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  description     String
+  reversesEntryId String?              @unique @map("reverses_entry_id") @db.Uuid
+  reversesEntry   JournalEntry?        @relation("JournalEntryReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict)
+  reversedBy      JournalEntry?        @relation("JournalEntryReversal")
+  postedAt        DateTime             @default(now()) @map("posted_at")
+  lines           JournalLine[]
+
+  @@index([transactionId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id           String         @id @default(uuid()) @db.Uuid
+  entryId      String         @map("entry_id") @db.Uuid
+  entry        JournalEntry   @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  accountId    String         @map("account_id") @db.Uuid
+  account      ChartOfAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  debitAmount  Decimal        @default(0.00) @map("debit_amount") @db.Decimal(12, 2)
+  creditAmount Decimal        @default(0.00) @map("credit_amount") @db.Decimal(12, 2)
+  currency     String         @default("EGP")
+  captainId    String?        @map("captain_id") @db.Uuid
+  customerId   String?        @map("customer_id") @db.Uuid
+  orderType    OrderType?     @map("order_type")
+  orderId      String?        @map("order_id") @db.Uuid
+  memo         String?
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  @@index([accountId, createdAt(sort: Desc)])
+  @@index([captainId, createdAt(sort: Desc)])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("journal_lines")
+}
+
+model CommissionSnapshot {
+  id                     String               @id @default(uuid()) @db.Uuid
+  orderType              OrderType            @map("order_type")
+  rideOrderId            String?              @unique @map("ride_order_id") @db.Uuid
+  deliveryOrderId        String?              @unique @map("delivery_order_id") @db.Uuid
+  captainId              String               @map("captain_id") @db.Uuid
+  baseAmount             Decimal              @map("base_amount") @db.Decimal(12, 2)
+  commissionRate         Decimal              @map("commission_rate") @db.Decimal(5, 2)
+  commissionAmount       Decimal              @map("commission_amount") @db.Decimal(12, 2)
+  captainNetAmount       Decimal              @map("captain_net_amount") @db.Decimal(12, 2)
+  currency               String               @default("EGP")
+  financialTransactionId String               @map("financial_transaction_id") @db.Uuid
+  financialTransaction   FinancialTransaction @relation(fields: [financialTransactionId], references: [id], onDelete: Restrict)
+  createdAt              DateTime             @default(now()) @map("created_at")
+
+  @@index([captainId, createdAt(sort: Desc)])
+  @@map("commission_snapshots")
+}
+
+model CancellationFeeRecord {
+  id                   String                @id @default(uuid()) @db.Uuid
+  cancellationId       String                @unique @map("cancellation_id") @db.Uuid
+  orderType            OrderType             @map("order_type")
+  orderId              String                @map("order_id") @db.Uuid
+  customerId           String                @map("customer_id") @db.Uuid
+  captainId            String?               @map("captain_id") @db.Uuid
+  feeAmount            Decimal               @map("fee_amount") @db.Decimal(12, 2)
+  captainSharePercent  Decimal               @map("captain_share_percent") @db.Decimal(5, 2)
+  platformSharePercent Decimal               @map("platform_share_percent") @db.Decimal(5, 2)
+  captainAmount        Decimal               @map("captain_amount") @db.Decimal(12, 2)
+  platformAmount       Decimal               @map("platform_amount") @db.Decimal(12, 2)
+  currency             String                @default("EGP")
+  status               CancellationFeeStatus @default(ASSESSED)
+  assessedTxId         String                @map("assessed_tx_id") @db.Uuid
+  collectedTxId        String?               @map("collected_tx_id") @db.Uuid
+  createdAt            DateTime              @default(now()) @map("created_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+
+  @@index([customerId, status])
+  @@index([captainId, status])
+  @@map("cancellation_fee_records")
+}
+
+model CaptainWalletProjection {
+  captainId              String   @id @map("captain_id") @db.Uuid
+  economicEntitlements   Decimal  @default(0.00) @map("economic_entitlements") @db.Decimal(12, 2)
+  directCashCollected    Decimal  @default(0.00) @map("direct_cash_collected") @db.Decimal(12, 2)
+  heldByPlatform         Decimal  @default(0.00) @map("held_by_platform") @db.Decimal(12, 2)
+  platformDebt           Decimal  @default(0.00) @map("platform_debt") @db.Decimal(12, 2)
+  netBalance             Decimal  @default(0.00) @map("net_balance") @db.Decimal(12, 2)
+  totalConfirmedPayments Decimal  @default(0.00) @map("total_confirmed_payments") @db.Decimal(12, 2)
+  financialRestricted    Boolean  @default(false) @map("financial_restricted")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("captain_wallet_projections")
+}
+
+model CustomerFinancialProjection {
+  customerId         String   @id @map("customer_id") @db.Uuid
+  outstandingDebt    Decimal  @default(0.00) @map("outstanding_debt") @db.Decimal(12, 2)
+  totalAssessedFees  Decimal  @default(0.00) @map("total_assessed_fees") @db.Decimal(12, 2)
+  totalCollectedFees Decimal  @default(0.00) @map("total_collected_fees") @db.Decimal(12, 2)
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("customer_financial_projections")
+}
+
+model CaptainPayment {
+  id                     String               @id @default(uuid()) @db.Uuid
+  paymentNumber          String               @unique @map("payment_number")
+  captainId              String               @map("captain_id") @db.Uuid
+  amount                 Decimal              @db.Decimal(12, 2)
+  allocatedAmount        Decimal              @default(0.00) @map("allocated_amount") @db.Decimal(12, 2)
+  currency               String               @default("EGP")
+  method                 CaptainPaymentMethod
+  reference              String?
+  proofStorageKey        String?              @map("proof_storage_key")
+  status                 CaptainPaymentStatus @default(PENDING)
+  submittedByUserId      String               @map("submitted_by_user_id") @db.Uuid
+  reviewedByUserId       String?              @map("reviewed_by_user_id") @db.Uuid
+  rejectionReason        String?              @map("rejection_reason")
+  financialTransactionId String?              @map("financial_transaction_id") @db.Uuid
+  idempotencyKey         String               @unique @map("idempotency_key")
+  submittedAt            DateTime             @default(now()) @map("submitted_at")
+  confirmedAt            DateTime?            @map("confirmed_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+  allocations            PaymentAllocation[]
+
+  @@index([captainId, status, submittedAt(sort: Desc)])
+  @@map("captain_payments")
+}
+
+model PaymentAllocation {
+  id                    String               @id @default(uuid()) @db.Uuid
+  paymentId             String               @map("payment_id") @db.Uuid
+  payment               CaptainPayment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  targetTransactionId   String               @map("target_transaction_id") @db.Uuid
+  targetTransaction     FinancialTransaction @relation("AllocationTargetTx", fields: [targetTransactionId], references: [id], onDelete: Restrict)
+  allocatedAmount       Decimal              @map("allocated_amount") @db.Decimal(12, 2)
+  currency              String               @default("EGP")
+  reversedAt            DateTime?            @map("reversed_at")
+  reversalTransactionId String?              @map("reversal_transaction_id") @db.Uuid
+  createdAt             DateTime             @default(now()) @map("created_at")
+
+  @@index([paymentId])
+  @@index([targetTransactionId, reversedAt])
+  @@map("payment_allocations")
+}
+
+model SettlementPeriod {
+  id                           String                @id @default(uuid()) @db.Uuid
+  periodKey                    String                @map("period_key")
+  captainId                    String                @map("captain_id") @db.Uuid
+  periodStart                  DateTime              @map("period_start")
+  periodEnd                    DateTime              @map("period_end")
+  reviewDeadlineAt             DateTime              @map("review_deadline_at")
+  openingBalance               Decimal               @default(0.00) @map("opening_balance") @db.Decimal(12, 2)
+  completedRidesCount          Int                   @default(0) @map("completed_rides_count")
+  completedDeliveriesCount     Int                   @default(0) @map("completed_deliveries_count")
+  totalRideFares               Decimal               @default(0.00) @map("total_ride_fares") @db.Decimal(12, 2)
+  totalDeliveryFees            Decimal               @default(0.00) @map("total_delivery_fees") @db.Decimal(12, 2)
+  totalCommissions             Decimal               @default(0.00) @map("total_commissions") @db.Decimal(12, 2)
+  totalCancellationAllocations Decimal               @default(0.00) @map("total_cancellation_allocations") @db.Decimal(12, 2)
+  totalConfirmedPayments       Decimal               @default(0.00) @map("total_confirmed_payments") @db.Decimal(12, 2)
+  totalAdjustments             Decimal               @default(0.00) @map("total_adjustments") @db.Decimal(12, 2)
+  outstandingDebt              Decimal               @default(0.00) @map("outstanding_debt") @db.Decimal(12, 2)
+  closingBalance               Decimal               @default(0.00) @map("closing_balance") @db.Decimal(12, 2)
+  carryForwardBalance          Decimal               @default(0.00) @map("carry_forward_balance") @db.Decimal(12, 2)
+  status                       SettlementStatus      @default(GENERATED)
+  approvedByUserId             String?               @map("approved_by_user_id") @db.Uuid
+  approvedAt                   DateTime?             @map("approved_at")
+  closedAt                     DateTime?             @map("closed_at")
+  approvalNotes                String?               @map("approval_notes")
+  createdAt                    DateTime              @default(now()) @map("created_at")
+  updatedAt                    DateTime              @updatedAt @map("updated_at")
+  items                        SettlementItem[]
+  objections                   SettlementObjection[]
+
+  @@unique([captainId, periodKey])
+  @@index([status, periodEnd(sort: Desc)])
+  @@map("settlement_periods")
+}
+
+model SettlementItem {
+  id                 String                @id @default(uuid()) @db.Uuid
+  settlementPeriodId String                @map("settlement_period_id") @db.Uuid
+  settlementPeriod   SettlementPeriod      @relation(fields: [settlementPeriodId], references: [id], onDelete: Restrict)
+  itemType           SettlementItemType    @map("item_type")
+  sourceType         String                @map("source_type")
+  sourceId           String                @map("source_id") @db.Uuid
+  grossAmount        Decimal               @map("gross_amount") @db.Decimal(12, 2)
+  commissionAmount   Decimal               @default(0.00) @map("commission_amount") @db.Decimal(12, 2)
+  netAmount          Decimal               @map("net_amount") @db.Decimal(12, 2)
+  currency           String                @default("EGP")
+  occurredAt         DateTime              @map("occurred_at")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  objections         SettlementObjection[]
+
+  @@unique([sourceType, sourceId])
+  @@index([settlementPeriodId])
+  @@map("settlement_items")
+}
+
+model SettlementObjection {
+  id                      String                    @id @default(uuid()) @db.Uuid
+  settlementPeriodId      String                    @map("settlement_period_id") @db.Uuid
+  settlementPeriod        SettlementPeriod          @relation(fields: [settlementPeriodId], references: [id], onDelete: Restrict)
+  settlementItemId        String?                   @map("settlement_item_id") @db.Uuid
+  settlementItem          SettlementItem?           @relation(fields: [settlementItemId], references: [id], onDelete: Restrict)
+  captainId               String                    @map("captain_id") @db.Uuid
+  reason                  String
+  evidenceStorageKey      String?                   @map("evidence_storage_key")
+  status                  SettlementObjectionStatus @default(SUBMITTED)
+  reviewedByUserId        String?                   @map("reviewed_by_user_id") @db.Uuid
+  decisionReason          String?                   @map("decision_reason")
+  adjustmentTransactionId String?                   @map("adjustment_transaction_id") @db.Uuid
+  reviewedAt              DateTime?                 @map("reviewed_at")
+  createdAt               DateTime                  @default(now()) @map("created_at")
+  updatedAt               DateTime                  @updatedAt @map("updated_at")
+
+  @@index([settlementPeriodId, status])
+  @@index([captainId, createdAt(sort: Desc)])
+  @@map("settlement_objections")
+}
+
+model FinancialOutboxProcessed {
+  eventId     String   @id @map("event_id") @db.Uuid
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("financial_outbox_processed")
+}
+
+enum LocationFreshnessStatus {
+  FRESH
+  STALE
+  UNAVAILABLE
+}
+
+/// Option A non-partitioned historical GPS updates (90-day retention from received_at).
+model LocationUpdate {
+  id                String                               @id @default(uuid()) @db.Uuid
+  captainId         String                               @map("captain_id") @db.Uuid
+  captain           CaptainProfile                       @relation(fields: [captainId], references: [userId], onDelete: Cascade)
+  orderType         OrderType                            @map("order_type")
+  orderId           String                               @map("order_id") @db.Uuid
+  trackingSessionId String                               @map("tracking_session_id") @db.Uuid
+  locationSequence  BigInt                               @map("location_sequence") @db.BigInt
+  latitude          Decimal                              @db.Decimal(10, 7)
+  longitude         Decimal                              @db.Decimal(10, 7)
+  geom              Unsupported("geometry(Point, 4326)")
+  accuracyMeters    Float                                @map("accuracy_meters") @db.Real
+  speedMps          Float?                               @map("speed_mps") @db.Real
+  headingDegrees    Float?                               @map("heading_degrees") @db.Real
+  isBuffered        Boolean                              @default(false) @map("is_buffered")
+  capturedAt        DateTime                             @map("captured_at") @db.Timestamptz(6)
+  receivedAt        DateTime                             @default(now()) @map("received_at") @db.Timestamptz(6)
+  createdAt         DateTime                             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([captainId, orderType, orderId, trackingSessionId, locationSequence], map: "location_updates_idempotency_key")
+  @@index([orderType, orderId, capturedAt(sort: Desc)], map: "location_updates_order_captured_idx")
+  @@index([captainId, receivedAt(sort: Desc)], map: "location_updates_captain_received_idx")
+  @@index([receivedAt], map: "location_updates_received_at_idx")
+  @@map("location_updates")
+}
+
+/// Derived current-location projection per captain (NOT historical source of truth).
+model CaptainCurrentLocation {
+  captainId                  String                               @id @map("captain_id") @db.Uuid
+  captain                    CaptainProfile                       @relation(fields: [captainId], references: [userId], onDelete: Cascade)
+  orderType                  OrderType                            @map("order_type")
+  orderId                    String                               @map("order_id") @db.Uuid
+  trackingSessionId          String                               @map("tracking_session_id") @db.Uuid
+  locationSequence           BigInt                               @map("location_sequence") @db.BigInt
+  latitude                   Decimal                              @db.Decimal(10, 7)
+  longitude                  Decimal                              @db.Decimal(10, 7)
+  geom                       Unsupported("geometry(Point, 4326)")
+  accuracyMeters             Float                                @map("accuracy_meters") @db.Real
+  speedMps                   Float?                               @map("speed_mps") @db.Real
+  headingDegrees             Float?                               @map("heading_degrees") @db.Real
+  freshnessStatus            LocationFreshnessStatus              @default(FRESH) @map("freshness_status")
+  movementState              String                               @default("MOVING") @map("movement_state") @db.VarChar(16)
+  movementStateEnteredAt     DateTime?                            @map("movement_state_entered_at") @db.Timestamptz(6)
+  consecutiveStationaryFixes Int                                  @default(0) @map("consecutive_stationary_fixes")
+  capturedAt                 DateTime                             @map("captured_at") @db.Timestamptz(6)
+  receivedAt                 DateTime                             @default(now()) @map("received_at") @db.Timestamptz(6)
+  staleSince                 DateTime?                            @map("stale_since") @db.Timestamptz(6)
+  updatedAt                  DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([orderType, orderId], map: "captain_current_locations_order_idx")
+  @@index([freshnessStatus, receivedAt], map: "captain_current_locations_freshness_idx")
+  @@map("captain_current_locations")
+}

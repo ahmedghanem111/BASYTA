@@ -1,0 +1,113 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.facebook.react")
+}
+
+react {
+    autolinkLibrariesWithApp()
+}
+
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+def releaseStoreFilePath = System.getenv("BASYTA_RELEASE_STORE_FILE") ?: keystoreProps.getProperty("storeFile")
+def releaseStorePassword = System.getenv("BASYTA_RELEASE_STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+def releaseKeyAlias = System.getenv("BASYTA_RELEASE_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
+def releaseKeyPassword = System.getenv("BASYTA_RELEASE_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+
+def hasReleaseSigningSecrets = releaseStoreFilePath?.trim() &&
+    releaseStorePassword?.trim() &&
+    releaseKeyAlias?.trim() &&
+    releaseKeyPassword?.trim()
+
+def isReleasePackagingTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    def lower = taskName.toLowerCase()
+    lower.contains("assemblerelease") ||
+        lower.contains("bundlerelease") ||
+        lower.contains("packagerelease") ||
+        lower.contains("signrelease") ||
+        lower.contains("validatesigningrelease")
+}
+
+if (isReleasePackagingTaskRequested) {
+    if (!hasReleaseSigningSecrets) {
+        throw new GradleException(
+            "Release signing credentials are missing. Set BASYTA_RELEASE_STORE_FILE, " +
+                "BASYTA_RELEASE_STORE_PASSWORD, BASYTA_RELEASE_KEY_ALIAS, and " +
+                "BASYTA_RELEASE_KEY_PASSWORD (or provide gitignored keystore.properties). " +
+                "Debug signing fallback for release builds is disabled."
+        )
+    }
+    def resolvedKeystore = rootProject.file(releaseStoreFilePath)
+    if (!resolvedKeystore.exists()) {
+        throw new GradleException("Release keystore file not found at: ${resolvedKeystore.absolutePath}")
+    }
+}
+
+android {
+    namespace = "com.basyta.captain"
+    compileSdk = 35
+    buildToolsVersion = "35.0.1"
+
+    defaultConfig {
+        applicationId = "com.basyta.captain"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigningSecrets) {
+                storeFile rootProject.file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigningSecrets) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android:0.76.6")
+    implementation("com.facebook.react:hermes-android:0.76.6")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+
+    testImplementation("junit:junit:4.13.2")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+}

@@ -1,0 +1,35 @@
+pluginManagement {
+    includeBuild(
+        providers.exec {
+            workingDir(rootDir)
+            commandLine("node", "-e", "console.log(require('path').dirname(require.resolve('@react-native/gradle-plugin/package.json', { paths: [require.resolve('react-native/package.json')] })))")
+        }.standardOutput.asText.get().trim()
+    )
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+plugins {
+    id("com.facebook.react.settings")
+}
+extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
+    ex.autolinkLibrariesFromCommand()
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://repo1.maven.org/maven2") }
+    }
+}
+rootProject.name = "BasytaCaptain"
+include(":app")
+includeBuild(
+    providers.exec {
+        workingDir(rootDir)
+        commandLine("node", "-e", "console.log(require('path').dirname(require.resolve('@react-native/gradle-plugin/package.json', { paths: [require.resolve('react-native/package.json')] })))")
+    }.standardOutput.asText.get().trim()
+)

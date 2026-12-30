@@ -1,0 +1,8 @@
+{
+  "name": "BasytaCustomer",
+  "displayName": "بسيطة | BASYTA",
+  "android": {
+    "package": "com.basyta.customer",
+    "minSdkVersion": 26
+  }
+}

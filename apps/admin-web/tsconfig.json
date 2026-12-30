@@ -1,0 +1,4 @@
+{
+  "extends": "@basyta/tsconfig/react-web.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts"]
+}

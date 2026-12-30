@@ -1,0 +1,8 @@
+{
+  "name": "BasytaCaptain",
+  "displayName": "كابتن بسيطة | BASYTA Captain",
+  "android": {
+    "package": "com.basyta.captain",
+    "minSdkVersion": 26
+  }
+}

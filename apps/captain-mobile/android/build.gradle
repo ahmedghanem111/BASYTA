@@ -1,0 +1,30 @@
+plugins {
+    id("com.android.application") version "8.7.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("com.facebook.react") apply false
+}
+
+ext {
+    minSdkVersion = 26
+    compileSdkVersion = 35
+    targetSdkVersion = 35
+    buildToolsVersion = "35.0.1"
+}
+
+def resolvedCodegenDir = new File(
+    ["node", "-e", "console.log(require('path').dirname(require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })))"]
+        .execute(null, rootDir).text.trim()
+)
+
+subprojects { subproject ->
+    subproject.plugins.withId("com.facebook.react") {
+        subproject.extensions.configure(com.facebook.react.ReactExtension) { reactExt ->
+            reactExt.codegenDir.set(resolvedCodegenDir)
+        }
+    }
+    if (subproject.name == "react-native-screens") {
+        subproject.afterEvaluate {
+            subproject.android.defaultConfig.externalNativeBuild.cmake.arguments("-DCMAKE_SHARED_LINKER_FLAGS=-lc++_shared")
+        }
+    }
+}
