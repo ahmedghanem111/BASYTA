@@ -1,7 +1,7 @@
 import { translate } from '@basyta/localization';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, Modal, StyleSheet, Text, View } from 'react-native';
 import {
   BadgeTone,
   BasytaHeader,
@@ -23,10 +23,27 @@ import {
 import {
   CaptainApprovalStatus,
   CaptainAvailability,
+  CaptainProfileDto,
   useCaptainStore,
 } from '../../store/useAppStore';
 import { captainFont, captainTheme } from '../../theme/theme';
-import { CaptainApplicationForm } from './CaptainApplicationForm';
+import { CaptainApplicationForm, createSingleFlightGuard } from './CaptainApplicationForm';
+
+export async function refreshCaptainApplicationStatus(params: {
+  guard: ReturnType<typeof createSingleFlightGuard>;
+  refetchProfile: () => Promise<{ data?: CaptainProfileDto | null }>;
+  refetchApplication: () => Promise<unknown>;
+}): Promise<'IGNORED' | 'APPROVED_PROFILE_LOADED' | 'APPLICATION_REFRESHED'> {
+  const result = await params.guard.run(async () => {
+    const profileResult = await params.refetchProfile();
+    if (profileResult?.data) {
+      return 'APPROVED_PROFILE_LOADED' as const;
+    }
+    await params.refetchApplication();
+    return 'APPLICATION_REFRESHED' as const;
+  });
+  return result.executed ? result.value : 'IGNORED';
+}
 
 export function getApprovalTone(status: CaptainApprovalStatus | string): BadgeTone {
   switch (status) {
@@ -82,6 +99,8 @@ export const CaptainProfileScreen: React.FC = () => {
   const queryClient = useQueryClient();
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const refreshGuardRef = useRef(createSingleFlightGuard());
 
   const profileQuery = useQuery({
     queryKey: ['captain', 'profile'],
@@ -105,6 +124,35 @@ export const CaptainProfileScreen: React.FC = () => {
       setCaptainProfile(profileQuery.data);
     }
   }, [profileQuery.data, setCaptainProfile]);
+
+  useEffect(() => {
+    if (!isNotSubmitted || typeof Keyboard?.addListener !== 'function') {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      setKeyboardHeight(event?.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [isNotSubmitted]);
+
+  const handleRefreshApplicationStatus = useCallback(async () => {
+    await refreshCaptainApplicationStatus({
+      guard: refreshGuardRef.current,
+      refetchProfile: () => profileQuery.refetch(),
+      refetchApplication: () => applicationQuery.refetch(),
+    });
+  }, [profileQuery, applicationQuery]);
+
+  const handleApplicationApproved = useCallback(() => {
+    void profileQuery.refetch();
+  }, [profileQuery]);
 
   const handleConfirmLogout = async () => {
     setIsLoggingOut(true);
@@ -139,9 +187,9 @@ export const CaptainProfileScreen: React.FC = () => {
             application={applicationQuery.data?.application ?? null}
             phone={applicationQuery.data?.phone ?? null}
             onUpdated={() => void applicationQuery.refetch()}
-            onApproved={() => {
-              void profileQuery.refetch();
-            }}
+            onApproved={handleApplicationApproved}
+            onRefreshStatus={handleRefreshApplicationStatus}
+            isRefreshingStatus={profileQuery.isFetching || applicationQuery.isFetching}
           />
         )
       ) : profileQuery.isError ? (
@@ -211,6 +259,13 @@ export const CaptainProfileScreen: React.FC = () => {
           onPress={() => setConfirmLogoutOpen(true)}
         />
       </View>
+
+      {isNotSubmitted && keyboardHeight > 0 ? (
+        <View
+          testID="captain-application-keyboard-spacer"
+          style={{ height: keyboardHeight + captainTheme.spacing.lg }}
+        />
+      ) : null}
 
       <Modal
         visible={confirmLogoutOpen}

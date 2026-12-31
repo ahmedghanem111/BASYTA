@@ -270,10 +270,11 @@ export async function uploadCaptainApplicationDocument(
   asset: { uri: string; type: string; fileName?: string | null },
   signal?: AbortSignal,
 ): Promise<void> {
+  const normalizedMimeType = asset.type.trim().toLowerCase();
   const form = new FormData();
   form.append('file', {
     uri: asset.uri,
-    type: asset.type,
+    type: normalizedMimeType,
     name: asset.fileName ?? `${docType.toLowerCase()}.jpg`,
   } as unknown as Blob);
   await captainApiFetch(`/captains/applications/documents/${docType}`, {

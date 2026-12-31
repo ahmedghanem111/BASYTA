@@ -91,12 +91,21 @@ import {
 } from './orders/captainOrdersApi';
 import { normalizeEgyptianPhoneToE164 } from './screens/auth/OtpLoginScreen';
 import {
+  APPLICATION_IMAGE_PICKER_OPTIONS,
+  captainApplicationStyles,
+  createApprovedTransitionGuard,
   createSingleFlightGuard,
+  formatConciseFileName,
+  formatUploadProgressLabel,
+  getApplicationStatusDisplay,
   getMissingApplicationDocTypes,
+  getUploadOnlyCopy,
   getUploadedDocTypesFromBackend,
   mapApplicationErrorCode,
   MAX_APPLICATION_IMAGE_BYTES,
+  pickApplicationImageSafely,
   resolveApplicationFlowMode,
+  resolveApplicationRowLayout,
   SelectedImages,
   uploadPendingApplicationDocuments,
   validateApplicationImageAsset,
@@ -106,6 +115,7 @@ import {
   getApprovalLabel,
   getApprovalTone,
   getAvailabilityLabel,
+  refreshCaptainApplicationStatus,
 } from './screens/profile/CaptainProfileScreen';
 import { useCaptainStore } from './store/useAppStore';
 import { captainFont, captainFontFamilies } from './theme/theme';
@@ -1330,6 +1340,337 @@ describe('Phase C2.1-B2: Contracts, 401 Refresh, Digits, Typography & Onboarding
       expect(inputProps.returnKeyType).toBe('done');
       expect(inputProps.onFocus).toBe(onFocus);
       expect(inputProps.onSubmitEditing).toBe(onSubmitEditing);
+    });
+  });
+
+  describe('12. Stage 4 Document Uploads Remediation (D-01..D-15)', () => {
+    it('D-01: configures launchImageLibrary with quality=1 and no maxWidth/maxHeight to preserve WEBP/PNG/JPEG & HEIC conversion', () => {
+      expect(APPLICATION_IMAGE_PICKER_OPTIONS).toEqual({
+        mediaType: 'photo',
+        selectionLimit: 1,
+        quality: 1,
+      });
+      expect('maxWidth' in APPLICATION_IMAGE_PICKER_OPTIONS).toBe(false);
+      expect('maxHeight' in APPLICATION_IMAGE_PICKER_OPTIONS).toBe(false);
+    });
+
+    it('D-01/D-05/D-08: safely handles picker rejection, double-tap protection, cancellation, and post-await submit lock', async () => {
+      const pickerGuard = createSingleFlightGuard();
+      const submitGuard = createSingleFlightGuard();
+
+      // 1. Native picker throws -> caught safely as PICKER_ERROR (no unhandled rejection)
+      const throwingPicker = vi.fn().mockRejectedValueOnce(new Error('Native picker crash'));
+      const errOutcome = await pickApplicationImageSafely({
+        pickerGuard,
+        submitGuard,
+        isMounted: () => true,
+        launchPicker: throwingPicker,
+      });
+      expect(errOutcome).toEqual({ outcome: 'PICKER_ERROR' });
+      expect(throwingPicker).toHaveBeenCalledWith(APPLICATION_IMAGE_PICKER_OPTIONS);
+      expect(pickerGuard.isLocked()).toBe(false);
+
+      // 2. Rapid double-tap while picker is open -> second call ignored synchronously
+      let resolvePicker!: (res: { didCancel?: boolean; assets?: Array<{ uri: string; type: string; fileSize: number }> }) => void;
+      const slowPicker = vi.fn(
+        () =>
+          new Promise<{ didCancel?: boolean; assets?: Array<{ uri: string; type: string; fileSize: number }> }>(
+            (resolve) => {
+              resolvePicker = resolve;
+            },
+          ),
+      );
+      const firstPick = pickApplicationImageSafely({
+        pickerGuard,
+        submitGuard,
+        isMounted: () => true,
+        launchPicker: slowPicker,
+      });
+      const secondPick = pickApplicationImageSafely({
+        pickerGuard,
+        submitGuard,
+        isMounted: () => true,
+        launchPicker: slowPicker,
+      });
+      expect(await secondPick).toEqual({ outcome: 'IGNORED' });
+      resolvePicker({
+        assets: [{ uri: 'file:///id-front.webp', type: 'image/webp', fileSize: 120_000 }],
+      });
+      expect(await firstPick).toEqual({
+        outcome: 'SELECTED',
+        asset: { uri: 'file:///id-front.webp', type: 'image/webp', fileSize: 120_000 },
+      });
+      expect(slowPicker).toHaveBeenCalledTimes(1);
+
+      // 3. Cancellation preserved without error
+      const cancelOutcome = await pickApplicationImageSafely({
+        pickerGuard,
+        submitGuard,
+        isMounted: () => true,
+        launchPicker: vi.fn().mockResolvedValueOnce({ didCancel: true }),
+      });
+      expect(cancelOutcome).toEqual({ outcome: 'CANCELLED' });
+
+      // 4. Submit lock acquired while picker is awaiting -> result ignored cleanly
+      let resolveLockedPicker!: (res: { assets: Array<{ uri: string; type: string; fileSize: number }> }) => void;
+      let releaseSubmit!: () => void;
+      const pickWhileSubmitStarts = pickApplicationImageSafely({
+        pickerGuard,
+        submitGuard,
+        isMounted: () => true,
+        launchPicker: vi.fn(
+          () =>
+            new Promise<{ assets: Array<{ uri: string; type: string; fileSize: number }> }>(
+              (resolve) => {
+                resolveLockedPicker = resolve;
+              },
+            ),
+        ),
+      });
+      const submitHold = submitGuard.run(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseSubmit = resolve;
+          }),
+      );
+      resolveLockedPicker({
+        assets: [{ uri: 'file:///late.jpg', type: 'image/jpeg', fileSize: 80_000 }],
+      });
+      expect(await pickWhileSubmitStarts).toEqual({ outcome: 'IGNORED' });
+      releaseSubmit();
+      await submitHold;
+    });
+
+    it('D-02 & D-04: rejects zero-byte files and normalizes uppercase/whitespace MIME before multipart FormData', async () => {
+      expect(
+        validateApplicationImageAsset({ uri: 'file:///empty.jpg', type: 'image/jpeg', fileSize: 0 }),
+      ).toBe('INVALID_IMAGE_FILE');
+      expect(
+        validateApplicationImageAsset({ uri: 'file:///neg.jpg', type: 'image/jpeg', fileSize: -1 }),
+      ).toBe('INVALID_IMAGE_FILE');
+      expect(
+        validateApplicationImageAsset({
+          uri: 'file:///upper.jpg',
+          type: '  IMAGE/JPEG  ',
+          fileSize: 42_000,
+        }),
+      ).toBe('OK');
+
+      const originalFormData = (globalThis as { FormData?: unknown }).FormData;
+      const appended: Array<{ key: string; value: unknown }> = [];
+      class SpyFormData {
+        append(key: string, value: unknown) {
+          appended.push({ key, value });
+        }
+      }
+      vi.stubGlobal('FormData', SpyFormData);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(mockJsonResponse(201, { docType: 'NATIONAL_ID_FRONT' }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      try {
+        await uploadCaptainApplicationDocument('NATIONAL_ID_FRONT', {
+          uri: 'file:///upper.jpg',
+          type: '  IMAGE/JPEG ',
+          fileName: 'upper.jpg',
+        });
+      } finally {
+        vi.stubGlobal('FormData', originalFormData);
+      }
+
+      expect(appended).toHaveLength(1);
+      expect(appended[0]!.key).toBe('file');
+      expect((appended[0]!.value as { type: string }).type).toBe('image/jpeg');
+    });
+
+    it('D-03: maps HTTP 413, PAYLOAD_TOO_LARGE, DOCUMENT_FILE_REQUIRED, INVALID_CAPTAIN_APPLICATION_DOCUMENT_TYPE and CAPTAIN_API_TIMEOUT', () => {
+      expect(mapApplicationErrorCode({ status: 413 }, 'en')).toContain('5 MB');
+      expect(mapApplicationErrorCode({ code: 'PAYLOAD_TOO_LARGE' }, 'ar')).toContain('5 ميجابايت');
+      expect(mapApplicationErrorCode({ code: 'DOCUMENT_FILE_REQUIRED' }, 'en')).toContain('non-empty');
+      expect(mapApplicationErrorCode({ code: 'DOCUMENT_FILE_REQUIRED' }, 'ar')).toContain('غير فارغ');
+      expect(
+        mapApplicationErrorCode({ code: 'INVALID_CAPTAIN_APPLICATION_DOCUMENT_TYPE' }, 'en'),
+      ).toContain('not supported');
+      expect(mapApplicationErrorCode(new Error('CAPTAIN_API_TIMEOUT'), 'en')).toContain('timed out');
+      expect(mapApplicationErrorCode(new Error('CAPTAIN_API_TIMEOUT'), 'ar')).toContain('مهلة');
+    });
+
+    it('D-09: APPROVED status transition guard executes onApproved exactly once and avoids rerender loops', () => {
+      const guard = createApprovedTransitionGuard();
+      const onApproved = vi.fn();
+
+      expect(guard.notifyIfApproved('PENDING', onApproved)).toBe(false);
+      expect(guard.notifyIfApproved('UNDER_REVIEW', onApproved)).toBe(false);
+      expect(onApproved).not.toHaveBeenCalled();
+
+      // First transition to APPROVED fires once
+      expect(guard.notifyIfApproved('APPROVED', onApproved)).toBe(true);
+      // Repeated rerenders with APPROVED do not re-fire
+      expect(guard.notifyIfApproved('APPROVED', onApproved)).toBe(false);
+      expect(guard.notifyIfApproved('APPROVED', onApproved)).toBe(false);
+      expect(onApproved).toHaveBeenCalledTimes(1);
+
+      // Reset if status changes away and returns to APPROVED later
+      expect(guard.notifyIfApproved('PENDING', onApproved)).toBe(false);
+      expect(guard.notifyIfApproved('APPROVED', onApproved)).toBe(true);
+      expect(onApproved).toHaveBeenCalledTimes(2);
+    });
+
+    it('D-10: maps UNDER_REVIEW to captainApp.profile.statusUnderReview and prevents duplicate Refresh Status requests', async () => {
+      expect(getApplicationStatusDisplay('UNDER_REVIEW', 'ar')).toEqual({
+        label: 'قيد التدقيق',
+        tone: 'golden',
+      });
+      expect(getApplicationStatusDisplay('UNDER_REVIEW', 'en')).toEqual({
+        label: 'Under Review',
+        tone: 'golden',
+      });
+      expect(getApplicationStatusDisplay('APPROVED', 'en')).toEqual({
+        label: 'Approved',
+        tone: 'green',
+      });
+
+      const guard = createSingleFlightGuard();
+      let resolveProfile!: (res: { data?: null }) => void;
+      const refetchProfile = vi.fn(
+        () =>
+          new Promise<{ data?: null }>((resolve) => {
+            resolveProfile = resolve;
+          }),
+      );
+      const refetchApplication = vi.fn().mockResolvedValue({});
+
+      const firstRefresh = refreshCaptainApplicationStatus({
+        guard,
+        refetchProfile,
+        refetchApplication,
+      });
+      const duplicateRefresh = refreshCaptainApplicationStatus({
+        guard,
+        refetchProfile,
+        refetchApplication,
+      });
+      expect(await duplicateRefresh).toBe('IGNORED');
+
+      resolveProfile({ data: null });
+      expect(await firstRefresh).toBe('APPLICATION_REFRESHED');
+      expect(refetchProfile).toHaveBeenCalledTimes(1);
+      expect(refetchApplication).toHaveBeenCalledTimes(1);
+
+      // When profile now exists (approved on server), short-circuit without calling application refetch
+      const approvedRefresh = await refreshCaptainApplicationStatus({
+        guard,
+        refetchProfile: vi.fn().mockResolvedValue({
+          data: {
+            userId: 'cap-1',
+            fullName: 'Test',
+            vehicleType: 'MOTORCYCLE',
+            approvalStatus: 'APPROVED',
+            availability: 'UNAVAILABLE',
+            rejectionReason: null,
+            ratingAvg: '5.0',
+          },
+        }),
+        refetchApplication,
+      });
+      expect(approvedRefresh).toBe('APPROVED_PROFILE_LOADED');
+      expect(refetchApplication).toHaveBeenCalledTimes(1);
+    });
+
+    it('D-06/D-07/D-14: emits sequential upload progress (1 / 3), distinguishes missing vs retry copy, and truncates long filenames', async () => {
+      const progressEvents: Array<{ current: number; total: number; docType: string }> = [];
+      const res = await uploadPendingApplicationDocuments({
+        selectedImages: {
+          NATIONAL_ID_FRONT: { uri: 'file:///f.jpg', type: 'image/jpeg', fileSize: 1000 },
+          NATIONAL_ID_BACK: { uri: 'file:///b.png', type: 'image/png', fileSize: 1000 },
+          PERSONAL_PHOTO: { uri: 'file:///p.webp', type: 'image/webp', fileSize: 1000 },
+        },
+        uploader: vi.fn().mockResolvedValue(undefined),
+        onProgress: (p) => progressEvents.push(p),
+      });
+      expect(res.uploaded).toHaveLength(3);
+      expect(progressEvents).toEqual([
+        { current: 1, total: 3, docType: 'NATIONAL_ID_FRONT' },
+        { current: 2, total: 3, docType: 'NATIONAL_ID_BACK' },
+        { current: 3, total: 3, docType: 'PERSONAL_PHOTO' },
+      ]);
+
+      expect(formatUploadProgressLabel(1, 3, 'ar')).toBe('جاري رفع المستند 1 / 3');
+      expect(formatUploadProgressLabel(2, 3, 'en')).toBe('Uploading document 2 / 3');
+
+      expect(getUploadOnlyCopy(false, 'en').buttonLabel).toBe('Upload Missing Documents');
+      expect(getUploadOnlyCopy(true, 'en').buttonLabel).toBe('Retry Remaining Uploads');
+      expect(getUploadOnlyCopy(false, 'ar').buttonLabel).toBe('رفع المستندات المتبقية');
+      expect(getUploadOnlyCopy(true, 'ar').buttonLabel).toBe('إعادة رفع الصور المتبقية');
+
+      expect(formatConciseFileName('front.jpg')).toBe('front.jpg');
+      const longTruncated = formatConciseFileName(
+        'rn_image_picker_lib_temp_12345678-1234-4321-8765-1234567890ab.webp',
+      );
+      expect(longTruncated).toBeTruthy();
+      expect(longTruncated!.length).toBeLessThanOrEqual(28);
+      expect(longTruncated!.endsWith('.webp')).toBe(true);
+    });
+
+    it('D-11/D-12/D-13: formats verifiedPhone LTR without mutating submission payload and resolves all 4 locale/native RTL layouts', () => {
+      const rawPhone = '+201100000202';
+      const displayed = formatPhoneForBidiDisplay(rawPhone);
+      expect(displayed).toBe(`\u2066${rawPhone}\u2069`);
+
+      // Submission validation receives raw phone with zero bidi control characters
+      const validation = validateCaptainApplicationSubmission({
+        phone: rawPhone,
+        fullName: 'أحمد علي',
+        nationalId: '٢٩٩٩٩٩٠٠٠٠٠٠٠٢',
+        selectedImages: {
+          NATIONAL_ID_FRONT: { uri: 'file:///f.jpg', type: 'image/jpeg', fileSize: 1000 },
+          NATIONAL_ID_BACK: { uri: 'file:///b.png', type: 'image/png', fileSize: 1000 },
+          PERSONAL_PHOTO: { uri: 'file:///p.webp', type: 'image/webp', fileSize: 1000 },
+        },
+        uploadedDocs: new Set(),
+      });
+      expect(validation).toEqual({
+        valid: true,
+        normalizedFullName: 'أحمد علي',
+        normalizedNationalId: '29999900000002',
+      });
+
+      // All 4 (locale, nativeIsRtl) combinations for imageHeaderRow & vehicleButtons
+      expect(resolveApplicationRowLayout('ar', true)).toEqual({
+        flexDirection: 'row',
+        textAlign: 'left',
+        writingDirection: 'rtl',
+        visualLeftToRightImageHeaderSlots: ['badge', 'title'],
+        visualLeftToRightVehicleSlots: ['TRICYCLE', 'MOTORCYCLE'],
+      });
+      expect(resolveApplicationRowLayout('ar', false)).toEqual({
+        flexDirection: 'row-reverse',
+        textAlign: 'right',
+        writingDirection: 'rtl',
+        visualLeftToRightImageHeaderSlots: ['badge', 'title'],
+        visualLeftToRightVehicleSlots: ['TRICYCLE', 'MOTORCYCLE'],
+      });
+      expect(resolveApplicationRowLayout('en', true)).toEqual({
+        flexDirection: 'row-reverse',
+        textAlign: 'right',
+        writingDirection: 'ltr',
+        visualLeftToRightImageHeaderSlots: ['title', 'badge'],
+        visualLeftToRightVehicleSlots: ['MOTORCYCLE', 'TRICYCLE'],
+      });
+      expect(resolveApplicationRowLayout('en', false)).toEqual({
+        flexDirection: 'row',
+        textAlign: 'left',
+        writingDirection: 'ltr',
+        visualLeftToRightImageHeaderSlots: ['title', 'badge'],
+        visualLeftToRightVehicleSlots: ['MOTORCYCLE', 'TRICYCLE'],
+      });
+
+      // Font scale 2.0 responsive layout rules prevent header/badge collisions and cramped vehicle buttons
+      expect(captainApplicationStyles.imageHeaderRow.flexWrap).toBe('wrap');
+      expect(captainApplicationStyles.vehicleButtons.flexWrap).toBe('wrap');
+      expect(captainApplicationStyles.vehicleButtonSlot.minWidth).toBeGreaterThanOrEqual(130);
+      expect(captainApplicationStyles.ltrPhoneInput.writingDirection).toBe('ltr');
     });
   });
 });
