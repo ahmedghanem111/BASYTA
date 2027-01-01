@@ -1,5 +1,5 @@
 import { getCaptainApiBaseUrl } from '../config/env';
-import { CaptainProfileDto, useCaptainStore } from '../store/useAppStore';
+import { CaptainAvailability, CaptainProfileDto, useCaptainStore } from '../store/useAppStore';
 
 export const DEFAULT_API_TIMEOUT_MS = 5_000;
 export const AUTH_REQUEST_TIMEOUT_MS = 8_000;
@@ -44,6 +44,29 @@ export interface CaptainApplicationDto {
 export interface CaptainApplicationContextDto {
   phone: string | null;
   application: CaptainApplicationDto | null;
+}
+
+export interface CaptainAvailabilityUpdateResponse {
+  userId: string;
+  availability: CaptainAvailability;
+  approvalStatus?: string;
+}
+
+export interface CaptainWalletDto {
+  captainId: string;
+  currency: string;
+  economicEntitlements: string;
+  directCashCollected: string;
+  heldByPlatform: string;
+  platformDebt: string;
+  netBalance: string;
+  totalConfirmedPayments: string;
+  financialRestricted: boolean;
+  debtThreshold: {
+    configured: boolean;
+    amount: string | null;
+  };
+  updatedAt: string;
 }
 
 interface RotatedTokenRecord {
@@ -248,6 +271,19 @@ export async function verifyCaptainOtp(phone: string, otp: string): Promise<Auth
 
 export async function fetchCaptainProfile(): Promise<CaptainProfileDto> {
   return captainApiFetch<CaptainProfileDto>('/captains/me');
+}
+
+export async function updateCaptainAvailability(
+  availability: CaptainAvailability,
+): Promise<CaptainAvailabilityUpdateResponse> {
+  return captainApiFetch<CaptainAvailabilityUpdateResponse>('/captains/me/availability', {
+    method: 'PATCH',
+    body: JSON.stringify({ availability }),
+  });
+}
+
+export async function fetchCaptainWallet(): Promise<CaptainWalletDto> {
+  return captainApiFetch<CaptainWalletDto>('/captain/wallet');
 }
 
 export async function fetchCaptainApplication(): Promise<CaptainApplicationContextDto> {

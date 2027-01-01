@@ -5,18 +5,12 @@ import React, { useEffect, useState } from 'react';
 import { BackHandler, I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LoadingView } from '../components/LoadingView';
-import {
-  BasytaHeader,
-  EmptyState,
-  PrimaryButton,
-  ScreenContainer,
-  StatusBadge,
-} from '../components/ui';
 import { resolveHeaderFlexDirection } from '../components/ui/BasytaHeader';
 import { CaptainFinanceScreen } from '../screens/CaptainFinanceScreen';
 import { CaptainOrdersScreen } from '../screens/CaptainOrdersScreen';
 import { OtpLoginScreen } from '../screens/auth/OtpLoginScreen';
 import { OtpVerificationScreen } from '../screens/auth/OtpVerificationScreen';
+import { CaptainHomeScreen } from '../screens/home/CaptainHomeScreen';
 import { CaptainProfileScreen } from '../screens/profile/CaptainProfileScreen';
 import { useCaptainStore } from '../store/useAppStore';
 import { captainFont, captainTheme } from '../theme/theme';
@@ -68,51 +62,6 @@ export function resolveDirectionalRowLayout(
 const AuthStack = createNativeStackNavigator<CaptainAuthStackParamList>();
 const AppStack = createNativeStackNavigator<CaptainRootStackParamList>();
 
-const FoundationHomeTab: React.FC = () => {
-  const { locale, toggleLocale, trackingState, captainProfile } = useCaptainStore();
-  const statusRowLayout = resolveDirectionalRowLayout(locale);
-
-  const trackingLabelKey =
-    trackingState === 'ACTIVE'
-      ? 'tracking.stateActive'
-      : trackingState === 'PAUSED_PERMISSION'
-        ? 'tracking.statePausedPermission'
-        : trackingState === 'PAUSED_PROVIDER'
-          ? 'tracking.statePausedProvider'
-          : trackingState === 'AUTH_PAUSED'
-            ? 'tracking.stateAuthPaused'
-            : trackingState === 'RECOVERING'
-              ? 'tracking.stateRecovering'
-              : trackingState === 'ERROR'
-                ? 'tracking.stateError'
-                : 'tracking.stateTerminal';
-
-  return (
-    <ScreenContainer
-      header={
-        <BasytaHeader
-          title={translate(locale, 'captainApp.nav.home')}
-          subtitle={captainProfile?.fullName ?? translate(locale, 'captainApp.home.welcome')}
-          showLanguageToggle
-        />
-      }
-    >
-      <EmptyState
-        title={translate(locale, 'captainApp.title')}
-        description={translate(locale, 'captainApp.home.phaseNotice')}
-      />
-      <View style={[styles.statusRow, { flexDirection: statusRowLayout.flexDirection }]}>
-        <Text style={styles.statusLabel}>{translate(locale, 'captainApp.home.trackingLabel')}:</Text>
-        <StatusBadge label={translate(locale, trackingLabelKey)} tone="turquoise" />
-      </View>
-      <PrimaryButton
-        label={translate(locale, 'common.switchLanguage')}
-        onPress={toggleLocale}
-      />
-    </ScreenContainer>
-  );
-};
-
 const MainTabsShell: React.FC = () => {
   const { locale } = useCaptainStore();
   const [activeTab, setActiveTab] = useState<MainTabId>('home');
@@ -136,7 +85,10 @@ const MainTabsShell: React.FC = () => {
     <View style={[styles.shell, { direction }]}>
       <View style={styles.tabContent}>
         {activeTab === 'home' ? (
-          <FoundationHomeTab />
+          <CaptainHomeScreen
+            onOpenFinanceTab={() => setActiveTab('finance')}
+            onOpenProfileTab={() => setActiveTab('profile')}
+          />
         ) : activeTab === 'finance' ? (
           <CaptainFinanceScreen />
         ) : (
@@ -239,23 +191,5 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: captainTheme.colors.navy,
     ...captainFont('extraBold'),
-  },
-  statusRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: captainTheme.spacing.sm,
-    backgroundColor: captainTheme.colors.surface,
-    borderWidth: 1,
-    borderColor: captainTheme.colors.border,
-    borderRadius: captainTheme.radius.md,
-    padding: captainTheme.spacing.md,
-  },
-  statusLabel: {
-    flexShrink: 1,
-    color: captainTheme.colors.navy,
-    fontSize: 14,
-    ...captainFont('bold'),
   },
 });

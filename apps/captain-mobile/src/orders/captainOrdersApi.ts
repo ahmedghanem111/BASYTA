@@ -48,7 +48,30 @@ export interface CaptainActiveAssignmentDto {
   orderId: string;
   captainId?: string;
   status: string;
+  assignedAt?: string;
 }
+
+export interface ServicePointDestinationDto {
+  id: string;
+  areaId?: string;
+  zoneId?: string;
+  nameAr: string;
+  nameEn: string;
+  lat?: number;
+  lng?: number;
+  displayOrder?: number;
+  isActive?: boolean;
+}
+
+export interface DestinationsPageResponse {
+  items: ServicePointDestinationDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export const DESTINATIONS_PAGE_LIMIT = 100;
+export const MAX_DESTINATIONS_PAGES = 10;
 
 export interface DeclineCaptainOfferResponse {
   id: string;
@@ -162,7 +185,46 @@ export async function fetchCaptainActiveAssignment(): Promise<CaptainActiveAssig
     orderId: raw.orderId,
     captainId: raw.captainId,
     status: raw.status ?? 'ACCEPTED',
+    ...(isNonEmptyString(raw.assignedAt) ? { assignedAt: raw.assignedAt } : {}),
   };
+}
+
+export async function fetchDestinationCatalog(
+  maxPages: number = MAX_DESTINATIONS_PAGES,
+): Promise<ServicePointDestinationDto[]> {
+  const boundedMaxPages = Math.max(1, Math.min(maxPages, MAX_DESTINATIONS_PAGES));
+  const seen = new Map<string, ServicePointDestinationDto>();
+
+  for (let page = 1; page <= boundedMaxPages; page += 1) {
+    const response = await captainApiFetch<DestinationsPageResponse | null>(
+      `/maps/destinations?page=${page}&limit=${DESTINATIONS_PAGE_LIMIT}`,
+    );
+    const items = Array.isArray(response?.items) ? response.items : [];
+    for (const item of items) {
+      if (item && isNonEmptyString(item.id)) {
+        seen.set(item.id, {
+          id: item.id,
+          areaId: item.areaId,
+          zoneId: item.zoneId,
+          nameAr: typeof item.nameAr === 'string' ? item.nameAr : '',
+          nameEn: typeof item.nameEn === 'string' ? item.nameEn : '',
+          lat: item.lat,
+          lng: item.lng,
+          displayOrder: item.displayOrder,
+          isActive: item.isActive,
+        });
+      }
+    }
+
+    const total = typeof response?.total === 'number' && Number.isFinite(response.total)
+      ? response.total
+      : items.length;
+    if (items.length === 0 || items.length < DESTINATIONS_PAGE_LIMIT || seen.size >= total) {
+      break;
+    }
+  }
+
+  return Array.from(seen.values());
 }
 
 export async function acceptCaptainOffer(
