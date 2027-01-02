@@ -6,6 +6,12 @@ import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Required by react-native-screens 4.5.0:
+        // prevent Android FragmentManager from restoring ScreenStackFragment.
+        super.onCreate(null)
+    }
+
     override fun getMainComponentName(): String = "BasytaCaptain"
 
     override fun createReactActivityDelegate(): ReactActivityDelegate =
