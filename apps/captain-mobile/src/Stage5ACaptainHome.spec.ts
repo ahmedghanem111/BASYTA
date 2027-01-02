@@ -60,6 +60,7 @@ vi.mock('@react-navigation/native-stack', () => ({
 }));
 
 import { translate } from '@basyta/localization';
+import { PixelRatio } from 'react-native';
 import { resolveHeaderFlexDirection, resolveHeaderLayout } from './components/ui/BasytaHeader';
 import {
   CaptainApiError,
@@ -74,6 +75,8 @@ import {
   DESTINATIONS_PAGE_LIMIT,
   fetchDestinationCatalog,
   MAX_DESTINATIONS_PAGES,
+  normalizeCaptainOffer,
+  parseOfferCoordinate,
   ServicePointDestinationDto,
 } from './orders/captainOrdersApi';
 import {
@@ -114,6 +117,7 @@ import {
 import {
   OfferCard,
   offerCardStyles,
+  resolveOfferActionsLayout,
   resolveOfferCardVisualMeta,
 } from './screens/home/OfferCard';
 import { CaptainProfileDto, useCaptainStore } from './store/useAppStore';
@@ -1185,5 +1189,391 @@ describe('Stage 5A — K-04 Micro-Polish Regressions (K04-V1, K04-V2, K04-V3, K0
     expect(fetchOffers).toHaveBeenCalledTimes(4);
 
     poller.stop();
+  });
+});
+
+interface MockReactElement {
+  type?: unknown;
+  props?: Record<string, unknown> & { children?: unknown; testID?: string; style?: unknown };
+}
+
+function findElementByTestId(node: unknown, testID: string): MockReactElement | null {
+  if (!node || typeof node !== 'object') {
+    return null;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findElementByTestId(item, testID);
+      if (found) return found;
+    }
+    return null;
+  }
+  const element = node as MockReactElement;
+  if (element.props?.testID === testID) {
+    return element;
+  }
+  if (element.props && 'children' in element.props) {
+    return findElementByTestId(element.props.children, testID);
+  }
+  return null;
+}
+
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (Array.isArray(style)) {
+    return style.reduce<Record<string, unknown>>(
+      (acc, entry) => ({ ...acc, ...flattenStyle(entry) }),
+      {},
+    );
+  }
+  if (typeof style === 'object') {
+    return style as Record<string, unknown>;
+  }
+  return {};
+}
+
+describe('Stage 5A — K05 Micro-Fix Regressions (K05-BUG-01, K05-UI-01, K05-UI-02)', () => {
+  afterEach(() => {
+    vi.mocked(PixelRatio.getFontScale).mockReturnValue(1);
+  });
+
+  describe('K05-BUG-01 — Decimal coordinate parsing and offer normalization', () => {
+    it('parses valid finite numbers, Prisma Decimal strings, trimmed strings, zero, negatives, and WGS-84 bounds', () => {
+      expect(parseOfferCoordinate(30.715, -90, 90)).toBe(30.715);
+      expect(parseOfferCoordinate('30.7150000', -90, 90)).toBe(30.715);
+      expect(parseOfferCoordinate(' 31.2550000 ', -180, 180)).toBe(31.255);
+      expect(parseOfferCoordinate('  +30.716  ', -90, 90)).toBe(30.716);
+      expect(parseOfferCoordinate('.5', -90, 90)).toBe(0.5);
+      expect(parseOfferCoordinate('30.', -90, 90)).toBe(30);
+
+      // Zero and negative values
+      expect(parseOfferCoordinate(0, -90, 90)).toBe(0);
+      expect(parseOfferCoordinate(-0, -90, 90)).toBe(0);
+      expect(Object.is(parseOfferCoordinate('-0', -90, 90), 0)).toBe(true);
+      expect(parseOfferCoordinate('0.0000000', -180, 180)).toBe(0);
+      expect(parseOfferCoordinate(-33.8688, -90, 90)).toBe(-33.8688);
+      expect(parseOfferCoordinate('-122.4194000', -180, 180)).toBe(-122.4194);
+
+      // Exact WGS-84 limits
+      expect(parseOfferCoordinate(-90, -90, 90)).toBe(-90);
+      expect(parseOfferCoordinate(90, -90, 90)).toBe(90);
+      expect(parseOfferCoordinate('-90', -90, 90)).toBe(-90);
+      expect(parseOfferCoordinate('90.0000000', -90, 90)).toBe(90);
+      expect(parseOfferCoordinate(-180, -180, 180)).toBe(-180);
+      expect(parseOfferCoordinate(180, -180, 180)).toBe(180);
+      expect(parseOfferCoordinate('-180', -180, 180)).toBe(-180);
+      expect(parseOfferCoordinate('180.0000000', -180, 180)).toBe(180);
+    });
+
+    it('rejects null, undefined, empty/whitespace, non-finite, malformed, scientific, hex, booleans, objects, arrays, and out-of-range values', () => {
+      const invalidLatInputs: unknown[] = [
+        null,
+        undefined,
+        '',
+        '   ',
+        '\t\n',
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        'NaN',
+        'Infinity',
+        '-Infinity',
+        '30.7abc',
+        'abc30.7',
+        '30.7.1',
+        '.',
+        '+',
+        '-',
+        '1e5',
+        '1.5e-2',
+        '3.0715E1',
+        '0x10',
+        '0X1F',
+        '0b101',
+        '0o17',
+        true,
+        false,
+        {},
+        { value: 30.7 },
+        [],
+        [30.7],
+        90.0001,
+        -90.0001,
+        '90.0001',
+        '-90.0001',
+      ];
+
+      for (const bad of invalidLatInputs) {
+        expect(parseOfferCoordinate(bad, -90, 90)).toBeUndefined();
+      }
+
+      expect(parseOfferCoordinate(180.0001, -180, 180)).toBeUndefined();
+      expect(parseOfferCoordinate(-180.0001, -180, 180)).toBeUndefined();
+      expect(parseOfferCoordinate('180.0001', -180, 180)).toBeUndefined();
+      expect(parseOfferCoordinate('-180.0001', -180, 180)).toBeUndefined();
+    });
+
+    it('normalizes Prisma Decimal string coordinates on both RIDE and DELIVERY offers and formats them cleanly', () => {
+      const rideOffer = normalizeCaptainOffer({
+        id: 'offer-ride-decimal',
+        orderType: ServiceType.RIDE,
+        rideOrderId: 'ride-1',
+        status: 'OFFERED',
+        rideOrder: {
+          id: 'ride-1',
+          orderNumber: 'RD-1798834124385-7D92EC',
+          fareAmount: '25.00',
+          currency: 'EGP',
+          pickupLat: '30.7150000',
+          pickupLng: '31.2550000',
+          destinationPointId: 'dest-1',
+        },
+      });
+
+      expect(rideOffer).not.toBeNull();
+      expect(rideOffer?.pickupLat).toBe(30.715);
+      expect(rideOffer?.pickupLng).toBe(31.255);
+      expect(formatPickupCoordinates(rideOffer?.pickupLat, rideOffer?.pickupLng, 'ar')).toBe(
+        '\u206630.7150, 31.2550\u2069',
+      );
+      expect(formatPickupCoordinates(rideOffer?.pickupLat, rideOffer?.pickupLng, 'en')).toBe(
+        '\u206630.7150, 31.2550\u2069',
+      );
+
+      const deliveryOffer = normalizeCaptainOffer({
+        id: 'offer-deliv-decimal',
+        orderType: ServiceType.DELIVERY,
+        deliveryOrderId: 'deliv-1',
+        status: 'OFFERED',
+        deliveryOrder: {
+          id: 'deliv-1',
+          orderNumber: 'DL-1798834124385-A1B2C3',
+          fareAmount: '30.00',
+          currency: 'EGP',
+          pickupLat: ' 30.7160000 ',
+          pickupLng: ' 31.2560000 ',
+          destinationPointId: 'dest-2',
+          payer: DeliveryPayer.RECEIVER,
+          deliveryDescription: 'Pharmacy bag',
+        },
+      });
+
+      expect(deliveryOffer).not.toBeNull();
+      expect(deliveryOffer?.pickupLat).toBe(30.716);
+      expect(deliveryOffer?.pickupLng).toBe(31.256);
+      expect(formatPickupCoordinates(deliveryOffer?.pickupLat, deliveryOffer?.pickupLng, 'en')).toBe(
+        '\u206630.7160, 31.2560\u2069',
+      );
+    });
+
+    it('validates pickupLat and pickupLng independently and preserves unavailable fallback when either coordinate is missing or invalid', () => {
+      const missingLngOffer = normalizeCaptainOffer({
+        id: 'offer-partial-1',
+        orderType: ServiceType.RIDE,
+        rideOrderId: 'ride-p1',
+        status: 'OFFERED',
+        rideOrder: {
+          id: 'ride-p1',
+          pickupLat: '30.7150000',
+          pickupLng: 'invalid',
+        },
+      });
+      expect(missingLngOffer?.pickupLat).toBe(30.715);
+      expect(missingLngOffer?.pickupLng).toBeUndefined();
+      expect(formatPickupCoordinates(missingLngOffer?.pickupLat, missingLngOffer?.pickupLng, 'ar')).toBe(
+        translate('ar', 'captainApp.offers.pickupUnavailable'),
+      );
+      expect(formatPickupCoordinates(missingLngOffer?.pickupLat, missingLngOffer?.pickupLng, 'en')).toBe(
+        translate('en', 'captainApp.offers.pickupUnavailable'),
+      );
+
+      const missingLatOffer = normalizeCaptainOffer({
+        id: 'offer-partial-2',
+        orderType: ServiceType.DELIVERY,
+        deliveryOrderId: 'deliv-p2',
+        status: 'OFFERED',
+        deliveryOrder: {
+          id: 'deliv-p2',
+          pickupLat: null,
+          pickupLng: '31.2550000',
+        },
+      });
+      expect(missingLatOffer?.pickupLat).toBeUndefined();
+      expect(missingLatOffer?.pickupLng).toBe(31.255);
+      expect(formatPickupCoordinates(missingLatOffer?.pickupLat, missingLatOffer?.pickupLng, 'en')).toBe(
+        translate('en', 'captainApp.offers.pickupUnavailable'),
+      );
+
+      const bothNullOffer = normalizeCaptainOffer({
+        id: 'offer-null-coords',
+        orderType: ServiceType.RIDE,
+        rideOrderId: 'ride-null',
+        status: 'OFFERED',
+        rideOrder: {
+          id: 'ride-null',
+          pickupLat: null,
+          pickupLng: null,
+        },
+      });
+      expect(bothNullOffer?.pickupLat).toBeUndefined();
+      expect(bothNullOffer?.pickupLng).toBeUndefined();
+      expect(formatPickupCoordinates(bothNullOffer?.pickupLat, bothNullOffer?.pickupLng, 'ar')).toBe(
+        translate('ar', 'captainApp.offers.pickupUnavailable'),
+      );
+    });
+  });
+
+  describe('K05-UI-01 & K05-UI-02 — OfferCard order number single-line scaling and responsive button layout', () => {
+    const sampleLongOrderOffer: CaptainOrderOfferDto = {
+      offerId: 'offer-ui-1',
+      orderType: ServiceType.RIDE,
+      orderId: 'ride-ui-1',
+      status: 'OFFERED',
+      orderNumber: 'RD-1798834124385-7D92EC',
+      fareAmount: '25.00',
+      currency: 'EGP',
+      pickupLat: 30.715,
+      pickupLng: 31.255,
+      destinationPointId: 'dest-1',
+      expiresAt: '2027-01-01T12:01:30.000Z',
+    };
+
+    const sampleDestinations: Record<string, ServicePointDestinationDto> = {
+      'dest-1': {
+        id: 'dest-1',
+        nameAr: 'المحطة الرئيسية',
+        nameEn: 'Main Station',
+      },
+    };
+
+    it('K05-UI-01: renders long order numbers on a dedicated full-width single-line block with adjustsFontSizeToFit and middle ellipsize fallback', () => {
+      for (const locale of ['ar', 'en'] as const) {
+        const tree = OfferCard({
+          offer: sampleLongOrderOffer,
+          locale,
+          nowMs: Date.parse('2027-01-01T12:00:30.000Z'),
+          destinationsById: sampleDestinations,
+          activeAction: null,
+          isFinanciallyRestricted: false,
+          onAccept: vi.fn(),
+          onDecline: vi.fn(),
+        });
+
+        const orderNumberNode = findElementByTestId(tree, 'offer-order-number-offer-ui-1');
+        expect(orderNumberNode).not.toBeNull();
+        expect(orderNumberNode?.props?.numberOfLines).toBe(1);
+        expect(orderNumberNode?.props?.adjustsFontSizeToFit).toBe(true);
+        expect(orderNumberNode?.props?.minimumFontScale).toBe(0.78);
+        expect(orderNumberNode?.props?.ellipsizeMode).toBe('middle');
+        expect(orderNumberNode?.props?.children).toBe('\u2066RD-1798834124385-7D92EC\u2069');
+
+        const flattenedStyle = flattenStyle(orderNumberNode?.props?.style);
+        expect(flattenedStyle.width).toBe('100%');
+        expect(flattenedStyle.flexShrink).toBe(1);
+        expect(flattenedStyle.minWidth).toBe(0);
+      }
+    });
+
+    it('K05-UI-02: resolves horizontal action layout below fontScale 1.5 and stacked column layout at fontScale >= 1.5', () => {
+      expect(resolveOfferActionsLayout(1.0)).toEqual({ flexBasis: 132, stackVertically: false });
+      expect(resolveOfferActionsLayout(1.3)).toEqual({ flexBasis: 132, stackVertically: false });
+      expect(resolveOfferActionsLayout(1.49)).toEqual({ flexBasis: 132, stackVertically: false });
+      expect(resolveOfferActionsLayout(1.5)).toEqual({ flexBasis: 220, stackVertically: true });
+      expect(resolveOfferActionsLayout(1.75)).toEqual({ flexBasis: 220, stackVertically: true });
+      expect(resolveOfferActionsLayout(2.0)).toEqual({ flexBasis: 220, stackVertically: true });
+      expect(resolveOfferActionsLayout(Number.NaN)).toEqual({
+        flexBasis: 132,
+        stackVertically: false,
+      });
+    });
+
+    it('K05-UI-02: renders side-by-side equal-stretch actions at fontScale 1.0 and stacked full-width actions at fontScale 2.0 in both AR and EN', () => {
+      // fontScale = 1.0 -> side-by-side respecting locale direction with alignItems: 'stretch'
+      vi.mocked(PixelRatio.getFontScale).mockReturnValue(1.0);
+      const arNormalTree = OfferCard({
+        offer: sampleLongOrderOffer,
+        locale: 'ar',
+        nowMs: Date.parse('2027-01-01T12:00:30.000Z'),
+        destinationsById: sampleDestinations,
+        activeAction: null,
+        isFinanciallyRestricted: false,
+        onAccept: vi.fn(),
+        onDecline: vi.fn(),
+      });
+      const arNormalRow = findElementByTestId(arNormalTree, 'offer-actions-row-offer-ui-1');
+      const arNormalRowStyle = flattenStyle(arNormalRow?.props?.style);
+      expect(arNormalRowStyle.flexDirection).toBe('row-reverse');
+      expect(arNormalRowStyle.alignItems).toBe('stretch');
+
+      const arNormalAcceptWrap = findElementByTestId(arNormalTree, 'offer-action-accept-wrap-offer-ui-1');
+      const arNormalDeclineWrap = findElementByTestId(arNormalTree, 'offer-action-decline-wrap-offer-ui-1');
+      expect(flattenStyle(arNormalAcceptWrap?.props?.style).flexBasis).toBe(132);
+      expect(flattenStyle(arNormalDeclineWrap?.props?.style).flexBasis).toBe(132);
+
+      const enNormalTree = OfferCard({
+        offer: sampleLongOrderOffer,
+        locale: 'en',
+        nowMs: Date.parse('2027-01-01T12:00:30.000Z'),
+        destinationsById: sampleDestinations,
+        activeAction: null,
+        isFinanciallyRestricted: false,
+        onAccept: vi.fn(),
+        onDecline: vi.fn(),
+      });
+      const enNormalRow = findElementByTestId(enNormalTree, 'offer-actions-row-offer-ui-1');
+      expect(flattenStyle(enNormalRow?.props?.style).flexDirection).toBe('row');
+
+      // fontScale = 2.0 -> vertically stacked full-width buttons in both AR and EN
+      vi.mocked(PixelRatio.getFontScale).mockReturnValue(2.0);
+      for (const locale of ['ar', 'en'] as const) {
+        const onAccept = vi.fn();
+        const onDecline = vi.fn();
+        const largeTree = OfferCard({
+          offer: sampleLongOrderOffer,
+          locale,
+          nowMs: Date.parse('2027-01-01T12:00:30.000Z'),
+          destinationsById: sampleDestinations,
+          activeAction: null,
+          isFinanciallyRestricted: false,
+          onAccept,
+          onDecline,
+        });
+
+        const actionsRow = findElementByTestId(largeTree, 'offer-actions-row-offer-ui-1');
+        const actionsRowStyle = flattenStyle(actionsRow?.props?.style);
+        expect(actionsRowStyle.flexDirection).toBe('column');
+        expect(actionsRowStyle.alignItems).toBe('stretch');
+
+        const acceptWrap = findElementByTestId(largeTree, 'offer-action-accept-wrap-offer-ui-1');
+        const declineWrap = findElementByTestId(largeTree, 'offer-action-decline-wrap-offer-ui-1');
+        expect(flattenStyle(acceptWrap?.props?.style)).toMatchObject({
+          width: '100%',
+          flexGrow: 0,
+          flexBasis: 'auto',
+          minWidth: 0,
+        });
+        expect(flattenStyle(declineWrap?.props?.style)).toMatchObject({
+          width: '100%',
+          flexGrow: 0,
+          flexBasis: 'auto',
+          minWidth: 0,
+        });
+
+        // Verify buttons remain wired to callbacks
+        const acceptBtn = findElementByTestId(largeTree, 'offer-accept-offer-ui-1');
+        const declineBtn = findElementByTestId(largeTree, 'offer-decline-offer-ui-1');
+        expect(acceptBtn?.props?.disabled).toBe(false);
+        expect(declineBtn?.props?.disabled).toBe(false);
+        (acceptBtn?.props?.onPress as () => void)();
+        (declineBtn?.props?.onPress as () => void)();
+        expect(onAccept).toHaveBeenCalledWith(sampleLongOrderOffer);
+        expect(onDecline).toHaveBeenCalledWith(sampleLongOrderOffer);
+      }
+
+      // Sanity check exported style tokens
+      expect(offerCardStyles.actionsRow.alignItems).toBe('stretch');
+      expect(offerCardStyles.actionItemStacked.width).toBe('100%');
+      expect(offerCardStyles.orderNumberValue.width).toBe('100%');
+    });
   });
 });

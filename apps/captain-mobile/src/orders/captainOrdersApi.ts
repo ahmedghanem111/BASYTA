@@ -6,8 +6,8 @@ export interface BackendCaptainOfferOrderRaw {
   orderNumber?: string;
   fareAmount?: string | number;
   currency?: string;
-  pickupLat?: number;
-  pickupLng?: number;
+  pickupLat?: number | string | null;
+  pickupLng?: number | string | null;
   destinationPointId?: string;
   payer?: `${DeliveryPayer}` | string;
   deliveryDescription?: string;
@@ -87,6 +87,37 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+const STRICT_DECIMAL_COORD_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+/**
+ * Strictly parses a WGS-84 coordinate from a finite number or a Prisma Decimal string.
+ * Rejects booleans, objects, arrays, null/undefined, empty/whitespace strings, NaN/Infinity,
+ * scientific notation, hex strings, malformed strings, and out-of-range coordinates.
+ */
+export function parseOfferCoordinate(
+  value: unknown,
+  min: number,
+  max: number,
+): number | undefined {
+  let parsed: number;
+  if (typeof value === 'number') {
+    parsed = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !STRICT_DECIMAL_COORD_PATTERN.test(trimmed)) {
+      return undefined;
+    }
+    parsed = Number(trimmed);
+  } else {
+    return undefined;
+  }
+
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    return undefined;
+  }
+  return Object.is(parsed, -0) ? 0 : parsed;
+}
+
 export function normalizeCaptainOffer(raw: unknown): CaptainOrderOfferDto | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<BackendCaptainOfferRaw>;
@@ -136,11 +167,13 @@ export function normalizeCaptainOffer(raw: unknown): CaptainOrderOfferDto | null
     if (isNonEmptyString(nestedOrder.currency)) {
       normalized.currency = nestedOrder.currency;
     }
-    if (typeof nestedOrder.pickupLat === 'number' && Number.isFinite(nestedOrder.pickupLat)) {
-      normalized.pickupLat = nestedOrder.pickupLat;
+    const pickupLat = parseOfferCoordinate(nestedOrder.pickupLat, -90, 90);
+    if (pickupLat !== undefined) {
+      normalized.pickupLat = pickupLat;
     }
-    if (typeof nestedOrder.pickupLng === 'number' && Number.isFinite(nestedOrder.pickupLng)) {
-      normalized.pickupLng = nestedOrder.pickupLng;
+    const pickupLng = parseOfferCoordinate(nestedOrder.pickupLng, -180, 180);
+    if (pickupLng !== undefined) {
+      normalized.pickupLng = pickupLng;
     }
     if (isNonEmptyString(nestedOrder.destinationPointId)) {
       normalized.destinationPointId = nestedOrder.destinationPointId;

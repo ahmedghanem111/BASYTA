@@ -1,7 +1,7 @@
 import { SupportedLocale, translate } from '@basyta/localization';
 import { ServiceType } from '@basyta/shared-types';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { BadgeTone, PrimaryButton, SecondaryButton, StatusBadge } from '../../components/ui';
 import { resolveHeaderLayout } from '../../components/ui/BasytaHeader';
 import { CaptainOrderOfferDto, ServicePointDestinationDto } from '../../orders/captainOrdersApi';
@@ -48,6 +48,18 @@ export function resolveOfferCardVisualMeta(orderType: ServiceType): {
   };
 }
 
+export function resolveOfferActionsLayout(
+  fontScale: number = typeof PixelRatio?.getFontScale === 'function'
+    ? PixelRatio.getFontScale()
+    : 1,
+): { flexBasis: number; stackVertically: boolean } {
+  const stackVertically = Number.isFinite(fontScale) && fontScale >= 1.5;
+  return {
+    flexBasis: stackVertically ? 220 : 132,
+    stackVertically,
+  };
+}
+
 export const OfferCard: React.FC<OfferCardProps> = ({
   offer,
   locale,
@@ -59,6 +71,7 @@ export const OfferCard: React.FC<OfferCardProps> = ({
   onDecline,
 }) => {
   const layout = resolveHeaderLayout(locale);
+  const actionsLayout = resolveOfferActionsLayout();
   const textDirectionStyle = {
     textAlign: layout.textAlign,
     writingDirection: layout.writingDirection,
@@ -108,11 +121,18 @@ export const OfferCard: React.FC<OfferCardProps> = ({
           <StatusBadge label={countdownLabel} tone={countdownTone} />
         </View>
 
-        <View style={[offerCardStyles.metaRow, { flexDirection: layout.flexDirection }]}>
+        <View style={offerCardStyles.detailBlock}>
           <Text style={[offerCardStyles.metaLabel, textDirectionStyle]}>
             {translate(locale, 'captainApp.offers.orderNumber')}
           </Text>
-          <Text style={[offerCardStyles.metaValue, offerCardStyles.tabularText, textDirectionStyle]}>
+          <Text
+            testID={`offer-order-number-${offer.offerId}`}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+            ellipsizeMode="middle"
+            style={[offerCardStyles.orderNumberValue, offerCardStyles.tabularText, textDirectionStyle]}
+          >
             {orderNumberText}
           </Text>
         </View>
@@ -164,8 +184,24 @@ export const OfferCard: React.FC<OfferCardProps> = ({
           </View>
         ) : null}
 
-        <View style={[offerCardStyles.actionsRow, { flexDirection: layout.flexDirection }]}>
-          <View style={offerCardStyles.actionItem}>
+        <View
+          testID={`offer-actions-row-${offer.offerId}`}
+          style={[
+            offerCardStyles.actionsRow,
+            {
+              flexDirection: actionsLayout.stackVertically ? 'column' : layout.flexDirection,
+            },
+          ]}
+        >
+          <View
+            testID={`offer-action-accept-wrap-${offer.offerId}`}
+            style={[
+              offerCardStyles.actionItem,
+              actionsLayout.stackVertically
+                ? offerCardStyles.actionItemStacked
+                : { flexBasis: actionsLayout.flexBasis },
+            ]}
+          >
             <PrimaryButton
               testID={`offer-accept-${offer.offerId}`}
               label={
@@ -179,7 +215,15 @@ export const OfferCard: React.FC<OfferCardProps> = ({
               onPress={() => onAccept(offer)}
             />
           </View>
-          <View style={offerCardStyles.actionItem}>
+          <View
+            testID={`offer-action-decline-wrap-${offer.offerId}`}
+            style={[
+              offerCardStyles.actionItem,
+              actionsLayout.stackVertically
+                ? offerCardStyles.actionItemStacked
+                : { flexBasis: actionsLayout.flexBasis },
+            ]}
+          >
             <SecondaryButton
               testID={`offer-decline-${offer.offerId}`}
               label={
@@ -241,6 +285,14 @@ export const offerCardStyles = StyleSheet.create({
     fontSize: 14,
     ...captainFont('bold'),
   },
+  orderNumberValue: {
+    width: '100%',
+    flexShrink: 1,
+    minWidth: 0,
+    color: captainTheme.colors.navy,
+    fontSize: 14,
+    ...captainFont('bold'),
+  },
   fareValue: {
     flexShrink: 1,
     minWidth: 0,
@@ -271,12 +323,19 @@ export const offerCardStyles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'stretch',
     gap: captainTheme.spacing.sm,
     marginTop: captainTheme.spacing.xs,
   },
   actionItem: {
     flexGrow: 1,
     flexBasis: 132,
+    minWidth: 0,
+  },
+  actionItemStacked: {
+    flexGrow: 0,
+    flexBasis: 'auto',
+    width: '100%',
     minWidth: 0,
   },
 });
